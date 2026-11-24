@@ -6,8 +6,10 @@ import { Button } from "./ui/button";
 export function SpreadsheetImport({
   fields,
   onImport,
+  inputLabel,
 }: {
   fields: readonly string[];
+  inputLabel?: string;
   onImport: (rows: Record<string, unknown>[]) => Promise<string>;
 }) {
   const { lang } = usePrefs();
@@ -50,7 +52,7 @@ export function SpreadsheetImport({
   return (
     <section className="grid gap-4">
       <input
-        aria-label={l("ملف الاستيراد", "Import file")}
+        aria-label={inputLabel ?? l("ملف الاستيراد", "Import file")}
         className="field py-2"
         type="file"
         accept=".xlsx,.xls,.csv"

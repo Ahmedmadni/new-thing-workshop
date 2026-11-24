@@ -7,3 +7,6 @@
 ## 0.16.0 — Android acceptance
 - Added emulator instrumentation with airplane mode, UI company/session creation, force-stop/relaunch persistence, landscape and overflow checks. The `JARD Android APK` workflow has a separate `emulator` job; only its successful result establishes emulator acceptance. A real camera/microphone and system print/file picker must still be tested manually.
 - Camera streams stop when backgrounded; audio finalizes an active clip or cancels a pending permission request. File chooser allows unknown extensions used by JARD backups. Debug builds remain test-only.
+
+## Extended workflow acceptance
+- The emulator imports a synthetic catalog CSV with deliberately excluded financial columns, enters a quantity by barcode lookup, delivers the session, opens its print preview, reads a test JSON handoff from the actual stored rows, imports it and a separate book CSV into the encrypted workspace, checks a -3 unit / -15 SAR shortage, and checks both field and accounting records after force-stop. File inputs are populated by test DataTransfer, not by the Android system picker; JSON test fixture is not a native file export. Native camera/mic, file picker and PDF creation remain physical acceptance tasks.

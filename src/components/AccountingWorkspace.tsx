@@ -282,6 +282,7 @@ export function AccountingWorkspace({
                   </label>
                   <SpreadsheetImport
                     fields={fieldResultFields}
+                    inputLabel={l('ملف نتائج الجرد','Field results file')}
                     onImport={async (imported) => {
                       const b = fieldBundleFromRows(
                         imported,
@@ -321,6 +322,7 @@ export function AccountingWorkspace({
               !locked && (
                 <SpreadsheetImport
                   fields={bookFields}
+                  inputLabel={l('ملف الأرصدة الدفترية','Book balances file')}
                   onImport={async (imported) => {
                     const balances = parseBalances(imported);
                     if (new Set(balances.map((b) => b.id)).size !== balances.length)

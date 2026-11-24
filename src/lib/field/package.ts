@@ -6,13 +6,13 @@ import { activeCounts, sanitizeCatalog, type FieldBundle, type FieldCount, type 
 import { addSheet, download, downloadWorkbook, safeText } from './spreadsheet';
 import { serializePhoto, validatePhotos, decodePhoto, encodePhoto, MAX_PHOTO_BYTES, MAX_SESSION_PHOTO_BYTES } from './photos';
 export async function bundleFor(sessionId: string): Promise<FieldBundle> {
-  const session = await fieldDb.sessions.get(sessionId); if (!session) throw new Error('Missing session');
-  const company = await fieldDb.companies.get(session.companyId);
-  const [counts, locations, auditLog] = await Promise.all([fieldDb.counts.where('sessionId').equals(sessionId).toArray(), fieldDb.locations.where('companyId').equals(session.companyId).toArray(), fieldDb.auditLog.where('sessionId').equals(sessionId).toArray()]);
-  const evidence = counts.length ? await fieldDb.evidence.where('countId').anyOf(counts.map(c => c.id)).toArray() : [];
-  const photos = await Promise.all(evidence.map(serializePhoto));
-  const recordings=counts.length?await fieldDb.audio.where('countId').anyOf(counts.map(c=>c.id)).toArray():[];
-  const audio=await Promise.all(recordings.map(serializeAudio));
+  const {session,company,counts,locations,auditLog,evidence,recordings}=await fieldDb.transaction('r',[fieldDb.sessions,fieldDb.companies,fieldDb.counts,fieldDb.locations,fieldDb.auditLog,fieldDb.evidence,fieldDb.audio],async()=>{
+    const session=await fieldDb.sessions.get(sessionId);if(!session)throw Error('Missing session');
+    const [company,counts,locations,auditLog]=await Promise.all([fieldDb.companies.get(session.companyId),fieldDb.counts.where('sessionId').equals(sessionId).toArray(),fieldDb.locations.where('companyId').equals(session.companyId).toArray(),fieldDb.auditLog.where('sessionId').equals(sessionId).toArray()]);
+    const ids=counts.map(c=>c.id);const [evidence,recordings]=ids.length?await Promise.all([fieldDb.evidence.where('countId').anyOf(ids).toArray(),fieldDb.audio.where('countId').anyOf(ids).toArray()]):[[],[]];
+    return {session,company,counts,locations,auditLog,evidence,recordings};
+  });
+  const [photos,audio]=await Promise.all([Promise.all(evidence.map(serializePhoto)),Promise.all(recordings.map(serializeAudio))]);
   return { schemaVersion: 2, photos, audio, exportId: uid(), exportedAt: new Date().toISOString(), company: { id: session.companyId, name: company?.nameAr ?? '' }, session, catalog: session.catalog, counts, locations, auditLog };
 }
 export function resultRows(bundle: FieldBundle) {
