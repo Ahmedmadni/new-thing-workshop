@@ -1,3 +1,5 @@
+import {SmartTable,type SmartColumn} from '@/components/SmartTable';
+import {searchMatches} from '@/lib/table-view';
 import {ImportedAudioPlayer} from './AudioEvidence';
 import { useState } from "react";
 import { Check, Download, RefreshCw, Archive } from "lucide-react";
@@ -47,7 +49,7 @@ export function AccountingWorkspace({
   const [bookId, setBookId] = useState("");
   const [reason, setReason] = useState("");
   const [filter, setFilter] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState("");const [kind,setKind]=useState("");const [currency,setCurrency]=useState("");
   const [busy, setBusy] = useState(false);
   const [sourceName, setSourceName] = useState("");
   const [sourceId, setSourceId] = useState("");
@@ -59,6 +61,23 @@ export function AccountingWorkspace({
   const selected = fields.find((f) => f.id === fieldId);
   const book = books.find((b) => b.id === bookId);
   const locked = session.status !== "review";
+  const filteredRows=rows.filter(r=>(!filter||r.state===filter)&&(!kind||(r.book?.kind??r.field?.item.kind)===kind)&&(!currency||r.book?.currency===currency)&&searchMatches(q,[r.field?.item.name,r.book?.name,r.field?.item.code,r.book?.code,r.field?.item.assetNumber,r.book?.assetNumber,r.field?.item.serial,r.book?.serial,r.book?.location,r.field?.locationId,r.book?.custodian,r.field?.custodian,r.match.reason,...(r.field?.item.barcodes??[])]));
+  const columns:SmartColumn<(typeof rows)[number]>[]=[
+   {id:'name',label:l('البيان','Description'),required:true,width:240,value:r=>r.field?.item.name||r.book?.name,render:r=><Button variant="link" className="h-auto whitespace-normal p-0 text-start" disabled={!r.field||locked} onClick={()=>{setFieldId(r.match.fieldId);setBookId(r.match.bookId);setReason('');const b=r.match.basis;setFactor(String(b?.factor??1));setReceipts(b?String(b.receipts):'');setIssues(b?String(b.issues):'');setBasisReviewer(b?.reviewer??'');setBasisReference(b?.reference??'');}}>{r.field?.item.name||r.book?.name}</Button>},
+   {id:'code',label:l('الكود / الأصل','Code / asset'),value:r=>r.book?.code||r.book?.assetNumber||r.field?.item.code||r.field?.item.assetNumber},
+   {id:'physical',label:l('فعلي أصلي','Original physical'),required:true,value:r=>r.field?.qty},
+   {id:'converted',label:l('فعلي محول','Converted physical'),value:r=>r.physicalConverted},
+   {id:'book',label:l('دفتري أصلي','Original book'),required:true,value:r=>r.book?.bookQty},
+   {id:'adjusted',label:l('دفتري معدل','Adjusted book'),value:r=>r.comparisonBookQty},
+   {id:'diff',label:l('الفرق','Difference'),required:true,value:r=>r.diff,render:r=><span className={r.diff===null?'':r.diff<0?'text-destructive':r.diff>0?'text-warning':''}>{r.diff??'—'}</span>},
+   {id:'value',label:l('قيمة الفرق','Difference value'),value:r=>r.value,render:r=>r.value===null?'—':r.value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})},
+   {id:'currency',label:l('العملة','Currency'),width:90,value:r=>r.book?.currency},
+   {id:'status',label:l('الحالة','Status'),required:true,value:r=>matchLabels[r.state]?.[lang==='ar'?0:1]??r.state},
+   {id:'match',label:l('المطابقة','Matching'),value:r=>matchLabels[r.match.state]?.[lang==='ar'?0:1]??r.match.state},
+   {id:'unit',label:l('الوحدة الدفترية','Book unit'),value:r=>r.book?.unit},
+   {id:'location',label:l('الموقع الدفتري','Book location'),value:r=>r.book?.location},
+   {id:'reason',label:l('سبب المراجعة','Review reason'),width:220,value:r=>r.match.reason}
+  ];
   const act = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -373,79 +392,8 @@ export function AccountingWorkspace({
             </select>
           </div>
           {datesDiffer(session)&&<p className="border-s-2 border-warning ps-3 text-sm">{l('اختلاف تواريخ الأرصدة والعد: وثق مراجعة الحركات في تبويب المراجعة والتسويات.','Balance/count dates differ: document movement review in Review & adjustments.')}</p>}
-          <div className="overflow-x-auto border-y">
-            <table className="w-full text-sm">
-              <thead className="bg-muted">
-                <tr>
-                  {[
-                    l("البيان", "Description"),
-                    l("فعلي أصلي", "Original physical"),
-                    l("فعلي محول", "Converted physical"),
-                    l("دفتري أصلي", "Original book"),
-                    l("دفتري معدل", "Adjusted book"),
-                    l("فرق", "Difference"),
-                    l("قيمة الفرق", "Difference value"),
-                    l("الحالة", "Status"),
-                    l("المطابقة", "Matching"),
-                  ].map((h) => (
-                    <th key={h} className="p-3 text-start whitespace-nowrap">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows
-                  .filter(
-                    (r) =>
-                      (!filter || r.state === filter) &&
-                      (r.field?.item.name || r.book?.name || "")
-                        .toLowerCase()
-                        .includes(q.toLowerCase()),
-                  )
-                  .map((r, i) => (
-                    <tr key={`${r.match.fieldId}-${r.match.bookId}-${i}`} className="border-t">
-                      <td className="p-3">
-                        <Button
-                          variant="link"
-                          className="h-auto whitespace-normal p-0 text-start"
-                          disabled={!r.field || locked}
-                          onClick={() => {
-                            setFieldId(r.match.fieldId);
-                            setBookId(r.match.bookId);
-                            setReason("");const basis=r.match.basis;setFactor(String(basis?.factor??1));setReceipts(basis?String(basis.receipts):"");setIssues(basis?String(basis.issues):"");setBasisReviewer(basis?.reviewer??"");setBasisReference(basis?.reference??"");
-                          }}
-                        >
-                          {r.field?.item.name || r.book?.name}
-                        </Button>
-                      </td>
-                      {[
-                        r.field?.qty ?? "—",
-                        r.physicalConverted??"—",
-                        r.book?.bookQty ?? "—",
-                        r.comparisonBookQty??"—",
-                        r.diff ?? "—",
-                        r.value === null ? l("غير متاحة", "Unavailable") : r.value.toFixed(2),
-                        matchLabels[r.state]?.[lang === "ar" ? 0 : 1] ?? r.state,
-                        matchLabels[r.match.state]?.[lang === "ar" ? 0 : 1] ?? r.match.state,
-                      ].map((v, j) => (
-                        <td
-                          key={j}
-                          className={`p-3 whitespace-nowrap ${r.state === "shortage" ? "text-destructive" : r.state === "surplus" ? "text-warning" : ""}`}
-                        >
-                          {v}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
-            {!rows.length && (
-              <p className="p-6 text-muted-foreground">
-                {l("لا توجد نتائج مطابقة", "No matching results")}
-              </p>
-            )}
-          </div>
+          <div className="flex flex-wrap gap-2"><select aria-label={l('النوع','Kind')} className="field max-w-40" value={kind} onChange={e=>setKind(e.target.value)}><option value="">{l('كل الأنواع','All types')}</option><option value="inventory">{l('مخزون','Inventory')}</option><option value="asset">{l('أصول','Assets')}</option></select><select aria-label={l('العملة','Currency')} className="field max-w-40" value={currency} onChange={e=>setCurrency(e.target.value)}><option value="">{l('كل العملات','All currencies')}</option>{[...new Set(books.map(b=>b.currency).filter(Boolean))].map(v=><option key={v}>{v}</option>)}</select><Button variant="ghost" onClick={()=>{setQ('');setFilter('');setKind('');setCurrency('');}}>{l('مسح الفلاتر','Clear filters')}</Button></div>
+          <SmartTable rows={filteredRows} columns={columns} viewId="accounting-matches" rowKey={(r,i)=>r.match.fieldId+'-'+r.match.bookId+'-'+i} filterKey={JSON.stringify([session.id,q,filter,kind,currency])} empty={l('لا توجد نتائج مطابقة للبحث','No matching results')}/>
           {selected && (
             <section className="grid gap-4 border-y py-5">
               <h3 className="font-medium">

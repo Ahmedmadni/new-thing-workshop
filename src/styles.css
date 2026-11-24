@@ -185,3 +185,15 @@
 .jard-label-company{font-size:8pt;}.jard-barcode-label small{font-size:7pt;}.jard-label-bars{width:100%;height:14mm;flex-shrink:0;background:#fff;}.jard-label-size-90 .jard-label-bars{height:20mm;}
 .jard-label-code{font:500 9pt "IBM Plex Sans",sans-serif;letter-spacing:1px;}
 @media print{.jard-label-sheets{padding:0;overflow:visible;}.jard-label-sheet{width:auto;min-height:0;margin:0;break-after:page;}.jard-label-sheet:last-child{break-after:auto;}.jard-barcode-label{print-color-adjust:exact;-webkit-print-color-adjust:exact;}}
+
+/* Smart local data tables — logical sticky positions support RTL/LTR. */
+.jard-smart-scroll{max-height:65dvh;min-width:0;overflow:auto;border:1px solid var(--border);border-radius:var(--radius);overscroll-behavior:contain}
+.jard-smart-table{table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:.875rem;min-width:100%}
+.jard-smart-table th,.jard-smart-table td{padding:.65rem .75rem;text-align:start;vertical-align:top;border-block-end:1px solid var(--border);border-inline-end:1px solid var(--border);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.jard-smart-table th{position:sticky;top:0;background:var(--muted);z-index:2;font-weight:600}
+.jard-smart-table td{background:var(--background)}
+.jard-smart-table tr:nth-child(even) td{background:var(--card)}
+.jard-smart-table tr:hover td{background:var(--muted)}
+.jard-smart-table .jard-pinned{position:sticky;inset-inline-start:0;z-index:1;box-shadow:0 0 0 1px var(--border)}
+.jard-smart-table th.jard-pinned{z-index:3}
+.jard-table-compact th,.jard-table-compact td{padding:.3rem .5rem;font-size:.8rem}
