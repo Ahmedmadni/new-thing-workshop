@@ -7,11 +7,11 @@ import {useCompany} from '@/lib/hooks';
 import {activePath} from '@/lib/workspace-view';
 import {Button} from './ui/button';
 import type {Key} from '@/lib/i18n';
-const groups=[
+const groups:{ar:string;en:string;items:{to:string;k:Key|null;icon:typeof Home}[]}[]=[
  {ar:'الجرد الميداني',en:'Field inventory',items:[{to:'/',k:'home',icon:Home},{to:'/sessions',k:'sessions',icon:ClipboardList},{to:'/items',k:'items',icon:Package},{to:'/scan',k:'scan',icon:ScanLine}]},
  {ar:'الإدارة والتقارير',en:'Management & reports',items:[{to:'/companies',k:'companies',icon:Building2},{to:'/import',k:'import',icon:Upload},{to:'/reports',k:'reports',icon:BarChart3},{to:'/accounting',k:null,icon:Scale}]},
  {ar:'النظام',en:'System',items:[{to:'/settings',k:'settings',icon:Settings}]}
-] as const;
+];
 export function AppShell({children}:{children:ReactNode}){
  const {t,lang}=usePrefs();const {company}=useCompany();const l=(ar:string,en:string)=>lang==='ar'?ar:en;
  const [collapsed,setCollapsed]=useState(false),[ready,setReady]=useState(false),[menu,setMenu]=useState(false);
@@ -35,7 +35,7 @@ export function AppShell({children}:{children:ReactNode}){
    <div className="jard-content mx-auto p-4 md:p-5 xl:p-8">{children}</div>
   </main>
   {menu&&<div className="fixed inset-x-0 bottom-[calc(64px+env(safe-area-inset-bottom))] z-30 max-h-[65dvh] overflow-y-auto rounded-t-xl border bg-background p-4 shadow-xl md:hidden" role="region" aria-label={l('المزيد من الأدوات','More tools')} onKeyDown={e=>{if(e.key==='Escape')setMenu(false);}}><div className="mb-3 flex items-center justify-between"><h2 className="font-semibold">{l('المزيد','More')}</h2><Button size="icon" variant="ghost" aria-label={l('إغلاق','Close')} onClick={()=>setMenu(false)}><X/></Button></div><div className="grid grid-cols-2 gap-2">{groups.flatMap(g=>g.items).filter(n=>!['/','/sessions','/items','/scan'].includes(n.to)).map(n=><Link key={n.to} to={n.to} onClick={()=>setMenu(false)} className="flex min-h-16 items-center gap-2 rounded-lg border p-3 text-sm"><n.icon className="size-5 shrink-0"/>{label(n.k)}</Link>)}</div></div>}
-  <nav aria-label={l('التنقل السفلي','Bottom navigation')} className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden">
+  <nav aria-label={l('التنقل السفلي','Bottom navigation')} className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t bg-background pb-[env(safe-area-inset-bottom)] md:hidden">
     <MobileItem to="/" icon={Home} label={t('home')} on={active('/')}/><MobileItem to="/sessions" icon={ClipboardList} label={l('الجرد','Audits')} on={active('/sessions')}/>
     <Link to="/scan" aria-label={t('scan')} aria-current={active('/scan')?'page':undefined} className="flex flex-col items-center justify-center gap-1 text-[11px]"><span className="-mt-5 flex size-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md"><ScanLine className="size-6"/></span>{t('scan')}</Link>
     <MobileItem to="/items" icon={Package} label={l('الدليل','Catalog')} on={active('/items')}/>
