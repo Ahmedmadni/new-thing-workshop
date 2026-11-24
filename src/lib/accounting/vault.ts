@@ -40,10 +40,11 @@ export async function saveVault(data: VaultData) {
   await database.transaction('rw',table,async()=>{if(key!==k||fingerprint(await table.get('vault'))!==expected)throw new Error('Vault changed in another operation; reopen it');await table.put(next);});
   if(key===k)version=fingerprint(next);
 }
+async function packRecord(record:Encrypted){return packBackup('jard-vault-backup',{salt:encodePhoto(new Uint8Array(record.salt)),iv:encodePhoto(new Uint8Array(record.iv)),bytes:encodePhoto(new Uint8Array(record.bytes))});}
 export async function createVaultBackup(){
  if(!key)throw new Error('Vault locked');
  const record=await table.get('vault');if(!record||fingerprint(record)!==version)throw new Error('Vault changed; reopen it');
- return packBackup('jard-vault-backup',{salt:encodePhoto(new Uint8Array(record.salt)),iv:encodePhoto(new Uint8Array(record.iv)),bytes:encodePhoto(new Uint8Array(record.bytes))});
+ return packRecord(record);
 }
 export async function restoreVaultBackup(text:string,password:string,currentPassword?:string){
  const value=await unpackBackup(text,'jard-vault-backup');
@@ -64,4 +65,10 @@ export async function restoreVaultBackup(text:string,password:string,currentPass
  });
  lockVault();
  return data.sessions.length;
+}
+
+export async function recoveryVaultBackup(password:string){
+ const record=await table.get('recovery-before-restore');if(!record)throw new Error('No previous recovery copy');
+ await decrypt(record,await derive(password,new Uint8Array(record.salt)));
+ return packRecord(record);
 }

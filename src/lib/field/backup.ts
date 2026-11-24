@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import Dexie from 'dexie';
+import { identifiers,isInternalBarcode } from './barcode';
 import { fieldDb } from './db';
 import { serializePhoto, validatePhotos, decodePhoto } from './photos';
 import { packBackup,unpackBackup } from '../backup-envelope';
@@ -58,14 +60,15 @@ function canonical(value:unknown):string{
 export async function restoreFieldBackup(backup:FieldBackup,mode:'merge'|'replace'='merge'){
   const b=validateFieldBackup(backup);
   const evidence=b.photos.map(p=>({id:p.id,countId:p.countId,at:p.at,blob:new Blob([decodePhoto(p.data).buffer as ArrayBuffer],{type:p.mime})}));
-  // Hash current photo content outside the write transaction; then compare the unchanged
-  // stored Blob within the transaction by bytes using Dexie.waitFor for the browser promise.
-  const {default:Dexie}=await import('dexie');
+  // Compare existing photo bytes inside the transaction using Dexie.waitFor.
   await fieldDb.transaction('rw',fieldDb.tables,async()=>{
     if(mode==='replace')for(const table of fieldDb.tables)await table.clear();
     async function merge<T extends {id:string}>(table:import('dexie').Table<T,string>,rows:T[]){
       for(const row of rows){const current=await table.get(row.id);if(current){if(canonical(current)!==canonical(row))throw new Error('Existing record conflict: '+table.name+' / '+row.id);}else await table.add(row);}
     }
+    const aliases=new Map<string,string>();
+    const all=[...await fieldDb.catalog.toArray(),...(await fieldDb.sessions.toArray()).flatMap(s=>s.catalog),...(await fieldDb.counts.toArray()).map(c=>c.item),...b.catalog,...b.sessions.flatMap(s=>s.catalog),...b.counts.map(c=>c.item)];
+    for(const i of all)for(const value of identifiers(i).filter(isInternalBarcode)){const key=i.companyId+':'+value;const owner=aliases.get(key);if(owner&&owner!==i.id)throw new Error('Internal barcode conflict: '+value);aliases.set(key,i.id);}
     await merge(fieldDb.companies,b.companies);await merge(fieldDb.locations,b.locations);await merge(fieldDb.catalog,b.catalog);
     await merge(fieldDb.sessions,b.sessions);await merge(fieldDb.counts,b.counts);await merge(fieldDb.auditLog,b.auditLog);await merge(fieldDb.exports,b.exports);
     // Migration marker is operational metadata, not a user record; always prevent legacy reimport after restore.

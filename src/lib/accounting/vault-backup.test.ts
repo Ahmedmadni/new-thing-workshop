@@ -1,7 +1,7 @@
 // @vitest-environment node
 import 'fake-indexeddb/auto';
 import {describe,it,expect} from 'vitest';
-import {unlockVault,lockVault,saveVault,createVaultBackup,restoreVaultBackup} from './vault';
+import {unlockVault,lockVault,saveVault,createVaultBackup,restoreVaultBackup,recoveryVaultBackup} from './vault';
 import type {AccountingSession} from './model';
 const s:AccountingSession={id:'a',companyId:'c',companyName:'SECRET COMPANY',name:'Audit',cutoff:'2026-11-24',scope:'',createdAt:1,status:'review',fields:[],snapshots:[],matches:[],reviews:[],movementsReviewed:false};
 describe('Vault backup',()=>{
@@ -12,6 +12,7 @@ describe('Vault backup',()=>{
  await expect(restoreVaultBackup(backup,password,'wrong-current')).rejects.toThrow(/Incorrect password/);
  expect((await unlockVault(password)).sessions).toEqual([]);lockVault();
  expect(await restoreVaultBackup(backup,password,password)).toBe(1);
+ const recovery=await recoveryVaultBackup(password);expect(recovery).not.toContain('SECRET COMPANY');
  await expect(saveVault({sessions:[]})).rejects.toThrow(/locked/);
  expect((await unlockVault(password)).sessions).toEqual([s]);lockVault();
  });
