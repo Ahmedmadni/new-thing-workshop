@@ -130,3 +130,45 @@
 @utility label-xs {
   font-size: .75rem; color: var(--color-muted-foreground); font-weight: 500;
 }
+
+/* Dedicated local print preview; no external font or image services. */
+.jard-print-portal {position:fixed;inset:0;z-index:100;background:#e5e5e5;overflow:auto;color:#151515;}
+.jard-print-toolbar {position:sticky;top:0;z-index:1;display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px;background:var(--background);color:var(--foreground);border-bottom:1px solid #aaa;}
+.jard-report-paper {background:white;color:#151515;max-width:1120px;min-width:0;margin:16px auto;padding:24px;font:400 12px/1.5 "IBM Plex Sans Arabic","IBM Plex Sans",sans-serif;overflow-wrap:anywhere;}
+.jard-report-heading {display:flex;justify-content:space-between;gap:16px;border-bottom:2px solid #151515;padding-bottom:12px;}
+.jard-report-heading strong {font-size:24px;letter-spacing:2px;}
+.jard-report-paper h1 {font-size:22px;font-weight:600;margin:16px 0 3px;}
+.jard-report-paper h2 {font-size:16px;font-weight:500;}
+.jard-report-reference {color:#555;font-size:10px;}
+.jard-report-meta,.jard-report-metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0;}
+.jard-report-meta>div,.jard-report-metrics>div {border:1px solid #ccc;padding:7px;}
+.jard-report-meta dt,.jard-report-metrics small {display:block;color:#444;font-size:10px;}
+.jard-report-metrics strong {font-size:19px;display:block;}
+.jard-report-warning {border-inline-start:3px solid #555;padding-inline-start:8px;margin:8px 0;}
+.jard-report-section {margin:18px 0;}
+.jard-report-section h3,.jard-report-signatures h3 {font-size:14px;font-weight:600;margin-bottom:7px;break-after:avoid;}
+.jard-report-paper table {width:100%;border-collapse:collapse;table-layout:auto;font-size:10px;}
+.jard-report-paper th,.jard-report-paper td {border:1px solid #ccc;text-align:start;vertical-align:top;padding:5px;overflow-wrap:anywhere;}
+.jard-report-paper th {background:#ededed;font-weight:600;}
+.jard-report-evidence {border-top:1px solid #aaa;padding:10px 0;}
+.jard-report-evidence h4 {font-weight:600;break-after:avoid;}
+.jard-report-photo-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:7px;}
+.jard-report-photo-grid figure {margin:0;break-inside:avoid;}
+.jard-report-photo-grid img {display:block;width:100%;height:110px;object-fit:contain;background:#f6f6f6;}
+.jard-report-photo-grid figcaption {font-size:9px;color:#555;}
+.jard-report-signatures {break-inside:avoid;margin-top:22px;}
+.jard-report-signatures>div {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
+.jard-report-signatures>div>div {border:1px solid #aaa;padding:10px;min-height:105px;}
+@media screen and (max-width:640px){.jard-report-paper{min-width:760px;margin:0;padding:16px;}}
+@media print {
+  @page {size:A4 landscape;margin:12mm;}
+  body:has(>.jard-print-portal)>:not(.jard-print-portal){display:none!important;}
+  body:has(>.jard-print-portal){margin:0!important;background:#fff!important;overflow:visible!important;}
+  .jard-print-portal {position:static;overflow:visible;background:white;}
+  .jard-print-toolbar {display:none!important;}
+  .jard-report-paper {margin:0;padding:0;max-width:none;font-size:10pt;print-color-adjust:exact;-webkit-print-color-adjust:exact;}
+  .jard-report-paper table {font-size:8pt;}
+  .jard-report-paper thead {display:table-header-group;}
+  .jard-report-paper tr {break-inside:avoid;}
+  .jard-report-photo-grid img {height:42mm;}
+}
