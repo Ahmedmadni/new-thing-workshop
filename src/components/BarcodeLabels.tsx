@@ -1,3 +1,4 @@
+import {printPage} from '@/lib/native-platform';
 import { useEffect,useState,useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer,X } from 'lucide-react';
@@ -18,7 +19,7 @@ export function BarcodeLabels({items,company,onClose}:{items:CatalogItem[];compa
     <div className="jard-print-toolbar"><Button variant="outline" onClick={onClose}><X/>{l('إغلاق','Close')}</Button>
       <label className="text-sm">{l('المقاس (مم)','Size (mm)')} <select className="field" value={size} onChange={e=>setSize(e.target.value==='90'?'90':'70')}><option value="70">70 × 35</option><option value="90">90 × 45</option></select></label>
       <label className="text-sm">{l('نسخ لكل سجل','Copies per item')} <select className="field" value={copies} onChange={e=>setCopies(Number(e.target.value))}>{Array.from({length:5},(_,i)=><option key={i+1}>{i+1}</option>)}</select></label>
-      <Button onClick={()=>window.print()}><Printer/>{l('طباعة / PDF','Print / PDF')}</Button><span className="text-xs">{total} · {pages.length} {l('صفحات','pages')} — {l('اختر A4 أفقي ومقياس 100% وأوقف رؤوس الطباعة.','Choose A4 landscape, 100% scale, and disable print headers.')}</span>
+      <Button onClick={()=>{try{printPage();}catch(e){window.alert(String(e));}}}><Printer/>{l('طباعة / PDF','Print / PDF')}</Button><span className="text-xs">{total} · {pages.length} {l('صفحات','pages')} — {l('اختر A4 أفقي ومقياس 100% وأوقف رؤوس الطباعة.','Choose A4 landscape, 100% scale, and disable print headers.')}</span>
     </div>
     <div className="jard-label-sheets">{pages.map((page,i)=><section key={i} className={'jard-label-sheet jard-label-size-'+size}>{page.map((item,j)=>{
       const value=item.barcodes.at(-1)??'';const barcode=code39(value);

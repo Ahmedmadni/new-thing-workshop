@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { fieldDb, uid } from './db';
 import { activeCounts, sanitizeCatalog, type FieldBundle, type FieldCount, type FieldSession } from './model';
-import { addSheet, download, safeText } from './spreadsheet';
+import { addSheet, download, downloadWorkbook, safeText } from './spreadsheet';
 import { serializePhoto, validatePhotos, decodePhoto, encodePhoto, MAX_PHOTO_BYTES, MAX_SESSION_PHOTO_BYTES } from './photos';
 export async function bundleFor(sessionId: string): Promise<FieldBundle> {
   const session = await fieldDb.sessions.get(sessionId); if (!session) throw new Error('Missing session');
@@ -125,12 +125,12 @@ export async function parsePackage(bytes: ArrayBuffer): Promise<FieldBundle> {
 }
 export async function exportField(id: string, format: 'xlsx' | 'csv' | 'json' | 'jard') {
   const b = await bundleFor(id); const name = `jard-field-${id}-v${b.session.revision}`;
-  if (format === 'xlsx') XLSX.writeFile(fieldWorkbook(b), `${name}.xlsx`);
-  if (format === 'json') download(JSON.stringify(b, null, 2), `${name}.json`, 'application/json');
+  if (format === 'xlsx') await downloadWorkbook(fieldWorkbook(b), `${name}.xlsx`);
+  if (format === 'json') await download(JSON.stringify(b, null, 2), `${name}.json`, 'application/json');
   if (format === 'csv') {
     const rows = resultRows(b).map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'string' ? safeText(v) : v])));
-    download('\uFEFF' + XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows)), `${name}.csv`, 'text/csv;charset=utf-8');
+    await download('\uFEFF' + XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows)), `${name}.csv`, 'text/csv;charset=utf-8');
   }
-  if (format === 'jard') { const bytes = await createPackage(b); download(bytes.buffer, `${name}.jard`); }
+  if (format === 'jard') { const bytes = await createPackage(b); await download(bytes.buffer, `${name}.jard`); }
   await fieldDb.exports.add({ id: b.exportId, sessionId: id, at: Date.now(), revision: b.session.revision });
 }

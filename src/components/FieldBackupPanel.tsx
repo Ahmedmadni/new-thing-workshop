@@ -10,7 +10,7 @@ export function FieldBackupPanel(){
  const [busy,setBusy]=useState(false);const [pending,setPending]=useState<FieldBackup|null>(null);const [error,setError]=useState('');const [message,setMessage]=useState('');
  const [replace,setReplace]=useState(false);
  const run=async(fn:()=>Promise<void>)=>{setBusy(true);setError('');setMessage('');try{await fn();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
- const save=async()=>{download(await createFieldBackup(),'jard-field-'+new Date().toISOString().slice(0,10)+'.jardbackup','application/json');};
+ const save=async()=>{await download(await createFieldBackup(),'jard-field-'+new Date().toISOString().slice(0,10)+'.jardbackup','application/json');};
  return <section className="panel grid max-w-2xl gap-4 p-5">
   <div className="flex items-center gap-2"><ShieldCheck/><h2 className="font-semibold">{l('النسخ الاحتياطي الميداني','Field backup & restore')}</h2></div>
   <p className="text-sm text-muted-foreground">{l('يشمل الشركات والمواقع والدليل والجلسات والعد والصور والتسجيلات الصوتية والسجلات. الملف غير مشفر ولا يتضمن الخزنة المحاسبية؛ احفظه في مكان آمن خارج الجهاز.','Includes companies, locations, catalog, sessions, counts, photos, audio and logs. Not encrypted and excludes the accounting vault; keep it somewhere safe outside this device.')}</p>

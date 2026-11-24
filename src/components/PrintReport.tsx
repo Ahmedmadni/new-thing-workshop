@@ -1,3 +1,4 @@
+import {printPage} from '@/lib/native-platform';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
@@ -28,7 +29,7 @@ export function PrintReportPreview({report,lang,onClose}:{report:PrintReport;lan
     siblings.forEach(({el})=>{el.inert=true;});document.body.style.overflow='hidden';close.current?.focus();
     return()=>{mounted.current=false;siblings.forEach(({el,inert})=>{el.inert=inert;});document.body.style.overflow=overflow;previous?.focus();};
   },[]);
-  const print=async()=>{if(busy)return;setBusy(true);setError('');try{await document.fonts?.ready;await Promise.all(Array.from(root.current?.querySelectorAll('img')??[]).map(img=>img.decode()));if(mounted.current)window.print();}catch{if(mounted.current)setError(l('تعذر تجهيز الصور أو الطباعة. تحقق من المعاينة.','Unable to prepare images or print. Check preview.'));}finally{if(mounted.current)setBusy(false);}};
+  const print=async()=>{if(busy)return;setBusy(true);setError('');try{await document.fonts?.ready;await Promise.all(Array.from(root.current?.querySelectorAll('img')??[]).map(img=>img.decode()));if(mounted.current)printPage();}catch{if(mounted.current)setError(l('تعذر تجهيز الصور أو الطباعة. تحقق من المعاينة.','Unable to prepare images or print. Check preview.'));}finally{if(mounted.current)setBusy(false);}};
   if(typeof document==='undefined')return null;
   return createPortal(<div ref={portal} className="jard-print-portal" role="dialog" aria-modal="true" aria-label={report.title} onKeyDown={e=>{if(e.key==='Escape'&&!busy)onClose();}}>
     <div className="jard-print-toolbar" dir={lang==='ar'?'rtl':'ltr'}>

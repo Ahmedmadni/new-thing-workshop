@@ -1,3 +1,4 @@
+import {isAndroidBuild} from '@/lib/native-platform';
 import {useState} from 'react';
 import {Download,WifiOff,RefreshCw,HardDrive} from 'lucide-react';
 import {usePrefs} from '@/lib/prefs';
@@ -7,6 +8,7 @@ export function PwaPanel(){
  const {lang}=usePrefs(),p=usePwa();const l=(ar:string,en:string)=>lang==='ar'?ar:en;
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false);
  const run=async(fn:()=>Promise<void>)=>{setBusy(true);setMessage('');try{await fn();}catch(e){setMessage(String(e));}finally{setBusy(false);}};
+ if(isAndroidBuild)return <section className="grid gap-2 rounded-xl border bg-card p-5"><h2 className="font-semibold">{l('نسخة Android المحلية','Local Android edition')}</h2><p className="text-sm">{l('ملفات التطبيق مدمجة في APK؛ لا يلزم الإنترنت أو تثبيت PWA. احفظ نسخة احتياطية قبل إزالة التطبيق.','App files are bundled in the APK; no internet or PWA installation required. Back up before uninstalling.')}</p></section>;
  return <section className="grid gap-3 rounded-xl border bg-card p-5">
  <h2 className="flex items-center gap-2 font-semibold"><HardDrive className="size-5"/>{l('تثبيت التطبيق والعمل دون اتصال','Install & offline mode')}</h2>
  <p className="text-sm">{p.online?l('متصل بالشبكة','Network connected'):l('غير متصل بالشبكة','Network offline')}</p>
