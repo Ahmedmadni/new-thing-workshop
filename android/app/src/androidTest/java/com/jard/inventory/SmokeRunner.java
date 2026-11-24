@@ -85,7 +85,7 @@ public final class SmokeRunner extends Instrumentation {
  private android.view.accessibility.AccessibilityNodeInfo awaitNative(String id,String label)throws Exception{
   long end=SystemClock.elapsedRealtime()+30000;
   while(SystemClock.elapsedRealtime()<end){android.view.accessibility.AccessibilityNodeInfo n=nativeNode(id,true);if(n==null)n=nativeNode(label,false);if(n!=null&&n.isEnabled())return n;SystemClock.sleep(250);}
-  throw new AssertionError("Native document picker control missing: "+label);
+  throw new AssertionError("Native document picker control missing: "+label+" — "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
  }
  private void saveDocument()throws Exception{
   awaitNative("action_menu_save","Save");
@@ -177,6 +177,16 @@ public final class SmokeRunner extends Instrumentation {
   }
   return null;
  }
+ private android.view.accessibility.AccessibilityNodeInfo findFilenameEditor(android.view.accessibility.AccessibilityNodeInfo root){
+  if(root==null)return null;
+  String id=String.valueOf(root.getViewIdResourceName()).toLowerCase(java.util.Locale.ROOT);
+  if(root.isVisibleToUser()&&root.isEnabled()&&root.isEditable()&&!id.contains("search")&&!id.contains("folder"))return root;
+  for(int i=0;i<root.getChildCount();i++){
+   android.view.accessibility.AccessibilityNodeInfo found=findFilenameEditor(root.getChild(i));
+   if(found!=null)return found;
+  }
+  return null;
+ }
  private void savePdf(String filename)throws Exception{
   long end=SystemClock.elapsedRealtime()+60000;
   android.view.accessibility.AccessibilityNodeInfo save=null;
@@ -204,9 +214,27 @@ public final class SmokeRunner extends Instrumentation {
   }
   if(save==null)throw new AssertionError("Print dialog Save control not found: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
   nativeClick(save);
-  android.view.accessibility.AccessibilityNodeInfo name=awaitNative("title","JARD.pdf");
-  Bundle args=new Bundle();args.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,filename);
-  if(!name.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))throw new AssertionError("Unable to name PDF output: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  // DocumentsUI versions differ in title resource ID and may display
+  // "JARD" without the automatically appended .pdf extension.
+  long namingEnd=SystemClock.elapsedRealtime()+45000;
+  boolean named=false;
+  while(SystemClock.elapsedRealtime()<namingEnd){
+   android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+   if(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().endsWith("documentsui")){
+    android.view.accessibility.AccessibilityNodeInfo name=findFilenameEditor(root);
+    if(name!=null){
+     Bundle args=new Bundle();args.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,filename);
+     if(name.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args)){
+      SystemClock.sleep(350);
+      android.view.accessibility.AccessibilityNodeInfo current=findFilenameEditor(getUiAutomation().getRootInActiveWindow());
+      String actual=current==null?"":String.valueOf(current.getText());
+      if(actual.equals(filename)||actual.equals(filename.replaceFirst("[.]pdf$",""))){named=true;break;}
+     }
+    }
+   }
+   SystemClock.sleep(300);
+  }
+  if(!named)throw new AssertionError("PDF filename editor not ready: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
   saveDocument();
  }
  private void pdfAcceptance(WebView w)throws Exception{
