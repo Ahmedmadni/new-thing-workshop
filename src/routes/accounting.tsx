@@ -8,6 +8,7 @@ import { lockVault, unlockVault, saveVault } from '@/lib/accounting/vault';
 import type { VaultData, AccountingSession } from '@/lib/accounting/model';
 import { PageHeader } from '@/components/AppShell';
 import { Button } from '@/components/ui/button';
+import { VaultBackupPanel } from '@/components/VaultBackupPanel';
 export const Route = createFileRoute('/accounting')({
   head: () => meta('المطابقة المحاسبية', 'مساحة المطابقة المحاسبية وخزنة البيانات المحلية المشفرة في JARD.'),
   component: Accounting,
@@ -35,6 +36,7 @@ function Accounting() {
   };
   return <>
     <PageHeader title={l('المطابقة المحاسبية', 'Accounting reconciliation')} actions={data ? <Button variant="outline" onClick={() => { lockVault(); setData(null); }}><LockKeyhole />{l('قفل', 'Lock')}</Button> : null} />
+    <VaultBackupPanel unlocked={!!data} onRestored={()=>{lockVault();setData(null);setSid('');setPassword('');}}/>
     {!data ? <form className="grid max-w-md gap-4 border-y py-6" onSubmit={e => { e.preventDefault(); void open(); }}>
       <LockKeyhole className="size-8" />
       <label className="grid gap-2"><span className="text-sm">{l('كلمة مرور الخزنة المحلية', 'Local vault password')}</span><input className="field" type="password" minLength={8} required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
