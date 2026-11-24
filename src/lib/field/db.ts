@@ -1,12 +1,12 @@
 import Dexie, { type Table } from 'dexie';
-import type { CatalogItem, FieldSession, FieldCount, FieldLocation, FieldLog } from './model';
+import type { CatalogItem, FieldSession, FieldCount, FieldLocation, FieldLog, StoredPhoto } from './model';
 export interface FieldCompany { id: string; nameAr: string; nameEn?: string | undefined; crNumber?: string | undefined; taxNumber?: string | undefined; address?: string | undefined; phone?: string | undefined; currency: string; createdAt: number }
 class FieldDB extends Dexie {
   companies: Table<FieldCompany, string>; locations: Table<FieldLocation, string>; catalog: Table<CatalogItem, string>;
   sessions: Table<FieldSession, string>; counts: Table<FieldCount, string>; auditLog: Table<FieldLog, string>;
   meta: Table<{ id: string; value: string }, string>;
   exports: Table<{ id: string; sessionId: string; at: number; revision: number }, string>;
-  evidence: Table<{ id: string; countId: string; blob: Blob; at: number }, string>;
+  evidence: Table<StoredPhoto, string>;
   constructor() {
     super('jard-field-v2');
     this.version(1).stores({ companies: 'id,createdAt', locations: 'id,companyId,parentId', catalog: 'id,companyId,code,assetNumber,*barcodes',

@@ -18,9 +18,12 @@ export interface FieldCount {
 }
 export interface FieldLocation { id: string; companyId: string; parentId?: string | undefined; name: string; type: string }
 export interface FieldLog { id: string; sessionId: string; at: number; action: string; detail: string }
+export type PhotoMime = 'image/jpeg' | 'image/png' | 'image/webp';
+export interface FieldPhoto { id: string; countId: string; mime: PhotoMime; at: number; data: string }
+export interface StoredPhoto { id: string; countId: string; blob: Blob; at: number }
 export interface FieldBundle {
   schemaVersion: 2; exportId: string; exportedAt: string; company: { id: string; name: string };
-  session: FieldSession; catalog: CatalogItem[]; counts: FieldCount[]; locations: FieldLocation[]; auditLog: FieldLog[];
+  session: FieldSession; catalog: CatalogItem[]; counts: FieldCount[]; locations: FieldLocation[]; auditLog: FieldLog[]; photos?: FieldPhoto[];
 }
 export const fieldStatuses: Record<FieldStatus, [string, string]> = {
   draft: ['مسودة', 'Draft'], active: ['جارية', 'Active'], paused: ['متوقفة مؤقتًا', 'Paused'],

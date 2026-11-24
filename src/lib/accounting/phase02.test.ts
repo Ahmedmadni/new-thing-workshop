@@ -21,7 +21,7 @@ import {
   lookupItems,
   linkFieldBarcode,
 } from "../field/services";
-import { createPackage, parsePackage, validateBundle, fieldWorkbook } from "../field/package";
+import { createPackage, parsePackage, validateBundle, fieldWorkbook, bundleFor } from "../field/package";
 import {
   mapRows,
   readRows,
@@ -289,6 +289,30 @@ describe("Phase 02 business rules", () => {
     const restored = await parsePackage(bytes.buffer);
     expect(restored.counts[0]?.qty).toBe(7);
     expect(restored.session.id).toBe("field");
+  });
+  it("saves photo evidence atomically with the count, and transfers it via JARD", async () => {
+    await fieldDb.sessions.add(session());
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPp0AAAAASUVORK5CYII=";
+    const blob = new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], { type: "image/png" });
+    const saved = await recordCount("field", item(), count(), [blob]);
+    expect(await fieldDb.evidence.where("countId").equals(saved.id).count()).toBe(1);
+    const exported = await bundleFor("field");
+    expect(exported.photos?.[0]?.data).toBe(data);
+    const bytes = await createPackage(exported);
+    const restored = await parsePackage(bytes.buffer);
+    expect(restored.photos?.[0]).toMatchObject({ countId: saved.id, data, mime: "image/png" });
+    await transitionSession("field", "completed");
+    await transitionSession("field", "delivered");
+    await expect(recordCount("field", item(), count(), [blob])).rejects.toThrow(/locked/);
+    expect(await fieldDb.evidence.count()).toBe(1);
+    const next = await reopenSession("field", "revision");
+    expect((await bundleFor(next)).photos).toHaveLength(1);
+  });
+  it("rejects invalid and orphaned photos without writing a count", async () => {
+    await fieldDb.sessions.add(session());
+    await expect(recordCount("field", item(), count(), [new Blob(["bad"], { type: "image/png" })])).rejects.toThrow(/Invalid image/);
+    expect(await fieldDb.counts.count()).toBe(0);
+    expect(() => validateBundle({ ...bundle(), photos: [{ id: "photo", countId: "missing", mime: "image/png", at: 1, data: "AAAA" }] })).toThrow(/Invalid photo reference/);
   });
   it("rejects damaged JARD files", async () => {
     const zip = await JSZip.loadAsync(await createPackage(bundle()));

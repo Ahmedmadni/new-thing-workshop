@@ -1,4 +1,5 @@
 import { fieldDb, fieldLog, uid } from './db';
+import { checkPhoto, MAX_PHOTOS_PER_COUNT, MAX_SESSION_PHOTO_BYTES } from './photos';
 import { activeCounts, sanitizeCatalog, validateCount, type CatalogItem, type FieldSession, type FieldCount, type FieldStatus } from './model';
 export async function importCatalog(rows: Record<string, unknown>[], companyId: string, kind: 'inventory' | 'asset') {
   const existing = await fieldDb.catalog.where('companyId').equals(companyId).toArray();
@@ -24,14 +25,24 @@ export async function createFieldSession(input: Omit<FieldSession, 'id' | 'creat
   await fieldDb.transaction('rw', fieldDb.sessions, fieldDb.auditLog, async () => { await fieldDb.sessions.add(session); await fieldLog(session.id, 'created'); });
   return session.id;
 }
-export async function recordCount(sessionId: string, item: CatalogItem, input: Omit<FieldCount, 'id' | 'sessionId' | 'item' | 'at'>) {
-  return fieldDb.transaction('rw', fieldDb.sessions, fieldDb.counts, fieldDb.auditLog, async () => {
+export async function recordCount(sessionId: string, item: CatalogItem, input: Omit<FieldCount, 'id' | 'sessionId' | 'item' | 'at'>, photos: Blob[] = []) {
+  if (photos.length > MAX_PHOTOS_PER_COUNT) throw new Error('Maximum five photos per count');
+  await Promise.all(photos.map(checkPhoto));
+  return fieldDb.transaction('rw', fieldDb.sessions, fieldDb.counts, fieldDb.auditLog, fieldDb.evidence, async () => {
     const session = await fieldDb.sessions.get(sessionId);
     if (!session) throw new Error('الجلسة غير موجودة / Missing session');
     const events = await fieldDb.counts.where('sessionId').equals(sessionId).toArray();
     validateCount(session, item, input.qty, events, input.recountOf);
+    if (photos.length) {
+      const old = events.length ? await fieldDb.evidence.where('countId').anyOf(events.map(e => e.id)).toArray() : [];
+      if ([...old.map(p => p.blob), ...photos].reduce((n,p) => n + p.size,0) > MAX_SESSION_PHOTO_BYTES) throw new Error('Session photo limit: 30 MB');
+    }
     const count: FieldCount = { ...input, id: uid(), sessionId, item, at: Date.now() };
     await fieldDb.counts.add(count); await fieldLog(sessionId, input.recountOf ? 'recount' : 'count', count.id);
+    if (photos.length) {
+      await fieldDb.evidence.bulkAdd(photos.map(blob => ({ id: uid(), countId: count.id, blob, at: Date.now() })));
+      await fieldLog(sessionId, 'photos-added', count.id + ': ' + photos.length);
+    }
     if (session.status === 'draft') await fieldDb.sessions.update(sessionId, { status: 'active' });
     return count;
   });
@@ -52,10 +63,12 @@ export async function reopenSession(id: string, reason: string) {
   const s = await fieldDb.sessions.get(id);
   if (!s || !['delivered', 'archived'].includes(s.status)) throw new Error('الجلسة غير مسلمة / Not delivered');
   const newId = uid(); const counts = await fieldDb.counts.where('sessionId').equals(id).toArray();
-  await fieldDb.transaction('rw', fieldDb.sessions, fieldDb.counts, fieldDb.auditLog, async () => {
+  await fieldDb.transaction('rw', fieldDb.sessions, fieldDb.counts, fieldDb.auditLog, fieldDb.evidence, async () => {
     await fieldDb.sessions.add({ ...s, id: newId, revision: s.revision + 1, status: 'active', createdAt: Date.now() });
     const ids = new Map(counts.map(c => [c.id, uid()]));
     await fieldDb.counts.bulkAdd(counts.map(c => ({ ...c, id: ids.get(c.id) ?? uid(), sessionId: newId, recountOf: ids.get(c.recountOf) ?? '' })));
+    const photos = counts.length ? await fieldDb.evidence.where('countId').anyOf(counts.map(c => c.id)).toArray() : [];
+    if (photos.length) await fieldDb.evidence.bulkAdd(photos.map(p => ({ ...p, id: uid(), countId: ids.get(p.countId)! })));
     await fieldLog(newId, 'reopened', `${id}: ${reason}`);
   });
   return newId;

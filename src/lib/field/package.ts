@@ -3,17 +3,21 @@ import * as XLSX from 'xlsx';
 import { fieldDb, uid } from './db';
 import { activeCounts, sanitizeCatalog, type FieldBundle, type FieldCount, type FieldSession } from './model';
 import { addSheet, download, safeText } from './spreadsheet';
+import { serializePhoto, validatePhotos, decodePhoto, encodePhoto, MAX_PHOTO_BYTES, MAX_SESSION_PHOTO_BYTES } from './photos';
 export async function bundleFor(sessionId: string): Promise<FieldBundle> {
   const session = await fieldDb.sessions.get(sessionId); if (!session) throw new Error('Missing session');
   const company = await fieldDb.companies.get(session.companyId);
   const [counts, locations, auditLog] = await Promise.all([fieldDb.counts.where('sessionId').equals(sessionId).toArray(), fieldDb.locations.where('companyId').equals(session.companyId).toArray(), fieldDb.auditLog.where('sessionId').equals(sessionId).toArray()]);
-  return { schemaVersion: 2, exportId: uid(), exportedAt: new Date().toISOString(), company: { id: session.companyId, name: company?.nameAr ?? '' }, session, catalog: session.catalog, counts, locations, auditLog };
+  const evidence = counts.length ? await fieldDb.evidence.where('countId').anyOf(counts.map(c => c.id)).toArray() : [];
+  const photos = await Promise.all(evidence.map(serializePhoto));
+  return { schemaVersion: 2, photos, exportId: uid(), exportedAt: new Date().toISOString(), company: { id: session.companyId, name: company?.nameAr ?? '' }, session, catalog: session.catalog, counts, locations, auditLog };
 }
 export function resultRows(bundle: FieldBundle) {
   return activeCounts(bundle.counts).map(c => ({ recordId: c.id, originalId: c.item.id, kind: c.item.kind, code: c.item.code, assetNumber: c.item.assetNumber,
     barcode: c.item.barcodes.join(' | '), name: c.item.name, category: c.item.category, unit: c.unit,
     physicalQty: c.qty, location: bundle.locations.find(l => l.id === c.locationId)?.name ?? c.locationId,
     condition: c.condition, serial: c.item.serial, notes: c.notes, fieldDescription: c.fieldDescription,
+    photoCount: bundle.photos?.filter(p => p.countId === c.id).length ?? 0,
     custodian: c.custodian, countedBy: c.by, countedAt: new Date(c.at).toISOString(), discovered: c.discovered, needsReview: c.needsReview }));
 }
 export function fieldWorkbook(bundle: FieldBundle) {
@@ -34,6 +38,11 @@ export async function createPackage(bundle: FieldBundle): Promise<Uint8Array<Arr
     'locations.json': JSON.stringify(bundle.locations), 'audit-log.json': JSON.stringify(bundle.auditLog),
     'field-results.xlsx': new Uint8Array(XLSX.write(fieldWorkbook(bundle), { type: 'array', bookType: 'xlsx' }) as ArrayBuffer),
   };
+  const photos = validatePhotos(bundle.photos, new Set(bundle.counts.map(c => c.id)));
+  if (photos.length) {
+    files['photos/index.json'] = JSON.stringify(photos.map(({ data: _data, ...p }) => ({ ...p, path: 'photos/' + p.id + '.' + (p.mime === 'image/jpeg' ? 'jpg' : p.mime === 'image/png' ? 'png' : 'webp') })));
+    for (const p of photos) files['photos/' + p.id + '.' + (p.mime === 'image/jpeg' ? 'jpg' : p.mime === 'image/png' ? 'png' : 'webp')] = decodePhoto(p.data);
+  }
   for (const [name, data] of Object.entries(files)) { const bytes = typeof data === 'string' ? encoder.encode(data) : data; zip.file(name, bytes); checksums[name] = await hash(bytes); }
   for (const dir of ['attachments', 'photos', 'voice-notes']) zip.folder(dir);
   zip.file('manifest.json', JSON.stringify({ schemaVersion: 2, exportId: bundle.exportId, exportedAt: bundle.exportedAt, company: bundle.company, sessionId: bundle.session.id, revision: bundle.session.revision, checksums }));
@@ -54,7 +63,8 @@ export function validateBundle(value: unknown): FieldBundle {
     return { id: String(c.id), sessionId: s.id, item, qty: c.qty, locationId: String(c.locationId ?? ''), condition: String(c.condition ?? ''), notes: String(c.notes ?? ''), fieldDescription: String(c.fieldDescription ?? ''), custodian: String(c.custodian ?? ''), unit: String(c.unit ?? ''), at: Number(c.at), by: String(c.by ?? ''), source: ['manual', 'scan', 'image', 'keyboard', 'migration'].includes(c.source) ? c.source : 'manual', recountOf: String(c.recountOf ?? ''), discovered: Boolean(c.discovered), needsReview: Boolean(c.needsReview) };
   });
   if (new Set(counts.map(c => c.id)).size !== counts.length) throw new Error('Duplicate count IDs');
-  return { schemaVersion: 2, exportId: String(b.exportId), exportedAt: String(b.exportedAt), company: { id: String(b.company.id), name: String(b.company.name) }, session, catalog, counts,
+  const photos = validatePhotos(b.photos, new Set(counts.map(c => c.id)));
+  return { schemaVersion: 2, photos, exportId: String(b.exportId), exportedAt: String(b.exportedAt), company: { id: String(b.company.id), name: String(b.company.name) }, session, catalog, counts,
     locations: b.locations.map(l => ({ id: String(l.id), companyId: b.company.id, name: String(l.name), type: String(l.type) })),
     auditLog: b.auditLog.map(l => ({ id: String(l.id), sessionId: s.id, at: Number(l.at), action: String(l.action), detail: String(l.detail ?? '') })) };
 }
@@ -69,7 +79,24 @@ export async function parsePackage(bytes: ArrayBuffer): Promise<FieldBundle> {
     const data = await file.async('uint8array'); if (data.byteLength > 50 * 1024 * 1024 || await hash(new Uint8Array(data)) !== m.checksums[name]) throw new Error(`Checksum mismatch: ${name}`);
   }
   const read = async (name: string): Promise<unknown> => { const f = zip.file(name); if (!f) throw new Error('Missing file'); return JSON.parse(await f.async('string')) as unknown; };
-  const bundle = validateBundle({ ...m, session: await read('session.json'), catalog: await read('catalog.json'), counts: await read('counts.json'), locations: await read('locations.json'), auditLog: await read('audit-log.json') });
+  const photos = [];
+  if (zip.file('photos/index.json') || m.checksums['photos/index.json']) {
+    const index = zip.file('photos/index.json');
+    if (!index || !m.checksums['photos/index.json']) throw new Error('Missing photo index');
+    const indexBytes = new Uint8Array(await index.async('uint8array'));
+    if (indexBytes.length > 2 * 1024 * 1024 || await hash(indexBytes) !== m.checksums['photos/index.json']) throw new Error('Checksum mismatch: photo index');
+    const entries = JSON.parse(new TextDecoder().decode(indexBytes)) as { id: string; countId: string; mime: string; at: number; path: string }[];
+    if (!Array.isArray(entries)) throw new Error('Invalid photo index');
+    let size = 0;
+    for (const p of entries) {
+      if (!p || typeof p.path !== 'string' || !/^photos\/[a-zA-Z0-9_-]{1,100}\.(jpg|png|webp)$/.test(p.path)) throw new Error('Invalid photo path');
+      const f = zip.file(p.path); if (!f || !m.checksums[p.path]) throw new Error('Missing photo');
+      const data = new Uint8Array(await f.async('uint8array')); size += data.length;
+      if (data.length > MAX_PHOTO_BYTES || size > MAX_SESSION_PHOTO_BYTES || await hash(data) !== m.checksums[p.path]) throw new Error('Checksum mismatch or photo limit exceeded');
+      photos.push({ ...p, data: encodePhoto(data) });
+    }
+  }
+  const bundle = validateBundle({ ...m, photos, session: await read('session.json'), catalog: await read('catalog.json'), counts: await read('counts.json'), locations: await read('locations.json'), auditLog: await read('audit-log.json') });
   if (bundle.session.id !== m.sessionId || bundle.session.revision !== m.revision) throw new Error('Manifest/session mismatch');
   return bundle;
 }

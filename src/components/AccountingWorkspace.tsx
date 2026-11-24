@@ -472,6 +472,13 @@ export function AccountingWorkspace({
                 <div>
                   <span className="label-xs">{l("الجرد الميداني", "Field record")}</span>
                   <p>{selected.item.name}</p>
+                  <div className="mt-2 grid grid-cols-3 gap-2">
+                    {session.fields.flatMap(b => b.photos ?? []).filter(p => p.countId === selected.id).map(p => (
+                      <a key={p.id} href={'data:' + p.mime + ';base64,' + p.data} download={p.id + (p.mime === 'image/jpeg' ? '.jpg' : p.mime === 'image/png' ? '.png' : '.webp')}>
+                        <img className="aspect-square w-full rounded border object-cover" alt={l("دليل مصور", "Photo evidence")} src={'data:' + p.mime + ';base64,' + p.data} />
+                      </a>
+                    ))}
+                  </div>
                   <p className="num text-sm">
                     {selected.item.code} · {selected.qty} {selected.unit}
                   </p>
