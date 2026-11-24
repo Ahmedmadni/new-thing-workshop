@@ -1,5 +1,6 @@
 import { activeCounts } from '../field/model';
 import {bundleScopesOverlap,sameIndividualAsset} from '../field/scope';
+import { comparison,countDate } from './basis';
 import type { AccountingSession, BookBalance, Match, BookDisposition } from './model';
 import type { FieldCount } from '../field/model';
 export function normalizeName(v: string) { return v.normalize('NFKC').toLocaleLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); }
@@ -91,6 +92,7 @@ export const matchLabels: Record<string, [string, string]> = {
   exact: ['مطابقة دقيقة', 'Exact match'], suggested: ['اقتراح بالاسم', 'Suggested match'], ambiguous: ['مطابقة ملتبسة', 'Ambiguous match'], manual: ['مطابقة يدوية', 'Manual match'],
   unmatched_field: ['سجل ميداني غير مطابق', 'Unmatched field'], unmatched_book: ['سجل دفتري غير مجرد', 'Unmatched book'], duplicate: ['تعارض عد متداخل', 'Duplicate conflict'],
   unit_conflict: ['اختلاف الوحدة', 'Unit conflict'], location_conflict: ['اختلاف الموقع', 'Location conflict'], pending: ['بانتظار المراجعة', 'Pending review'],
+  movement_pending: ['حركات الفترة تحتاج تسوية','Movement adjustment required'],
   asset_absence: ['غياب أصل يحتاج مراجعة','Asset absence requires review'], missing: ['أصل مفقود مؤكد','Confirmed missing asset'], deferred: ['مؤجل بمبرر موثق','Deferred with documented reason'],
   not_counted: ['غير مجرد', 'Not counted'], discovered: ['مكتشف', 'Discovered'], matched: ['مطابق', 'Matched'], shortage: ['عجز', 'Shortage'], surplus: ['زيادة', 'Surplus'],
 };
@@ -104,11 +106,14 @@ export function accountingRows(session: AccountingSession) {
     const f = first ? { ...first, qty: members.reduce((sum, c) => sum + c.qty, 0), needsReview: members.some(c => c.needsReview) } : undefined;
     const b = books.find(b => b.id === m.bookId);
     const valid = !!f && members.length === ids.length && !conflicts.has(m) &&
-      (!m.bookId || (!!b && members.every(c => c.item.kind === b.kind && (!c.unit || !b.unit || c.unit === b.unit)) && (b.kind !== 'asset' || members.length === 1)));
-    return { match: m, field: f, book: b, ...(valid ? discrepancy(f, b, m.approved) : { state: 'pending', diff: null, value: null }) };
+      (!m.bookId || (!!b && members.every(c => c.item.kind === b.kind) && (b.kind !== 'asset' || members.length === 1)));
+    const calc=valid&&b?comparison(members,b,session.cutoff,m.basis,session.status!=='review'&&!m.basis):null;
+    const comparable=calc&&!calc.error&&f&&b?discrepancy({...f,qty:calc.physicalConverted!,unit:b.unit},{...b,bookQty:calc.comparisonBookQty!},m.approved):null;
+    return { match: m, field: f, book: b, physicalConverted:calc?.physicalConverted??null,comparisonBookQty:calc?.comparisonBookQty??null,movementNet:calc?.movementNet??null,
+      ...(valid?(calc?.error?{state:calc.error,diff:null,value:null}:comparable??discrepancy(f,b,m.approved)):{state:'pending',diff:null,value:null}) };
   });
   const matchedBook = new Set(session.matches.filter(m => m.approved && !conflicts.has(m)).map(m => m.bookId));
-  for (const b of books) if (!matchedBook.has(b.id)) rows.push({ match: { fieldId: '', bookId: b.id, state: 'unmatched_book', reason: '', approved: false }, field: undefined, book: b, ...discrepancy(undefined, b, false) });
+  for (const b of books) if (!matchedBook.has(b.id)) rows.push({ match: { fieldId: '', bookId: b.id, state: 'unmatched_book', reason: '', approved: false }, field: undefined, book: b, physicalConverted:null,comparisonBookQty:null,movementNet:null, ...discrepancy(undefined, b, false) });
   return rows.map(row=>{
     const decision=(session.bookDispositions??[]).find(v=>v.bookId===row.book?.id);
     if(!decision||!['not_counted','asset_absence'].includes(row.state))return row;
@@ -145,6 +150,21 @@ export function reviewMovements(session:AccountingSession,reason:string,reviewer
  return {...session,movementsReviewed:confirmed,reviews:[...session.reviews,{at:Date.now(),action:confirmed?'movement-review':'movement-review-revoked',fieldId:'',bookId:'',reason:reviewer.trim()+': '+reason.trim()}]};
 }
 
+/** Explicit per-match conversion and chronological net movements, in book units. */
+export function reviewComparisonBasis(session:AccountingSession,fieldId:string,bookId:string,input:{factor:number;receipts:number;issues:number;reviewer:string;reference:string}):AccountingSession{
+ if(session.status!=='review'||!input.reference.trim()||!input.reviewer.trim())throw new Error('Reviewer and supporting reference required');
+ const prior=session.matches.find(m=>m.fieldId===fieldId);
+ const book=balances(session).find(b=>b.id===bookId);
+ if(!prior||prior.bookId!==bookId||!book||book.kind!=='inventory')throw new Error('Select an existing inventory match');
+ if(session.matches.some(m=>m!==prior&&m.bookId===bookId))throw new Error('Resolve duplicate candidate matches before adjustment');
+ const ids=prior.fieldIds??[fieldId];const members=fieldRows(session).filter(f=>ids.includes(f.id));const first=members[0];
+ if(!first||members.length!==ids.length||members.some(f=>f.needsReview||f.item.kind!=='inventory'))throw new Error('Invalid count members');
+ const basis={...input,fieldUnit:first.unit,bookUnit:book.unit,bookDate:book.balanceDate||session.cutoff,countDate:countDate(first),at:Date.now()};
+ const calc=comparison(members,book,session.cutoff,basis);
+ if(calc.error)throw new Error('Invalid conversion or movement basis: '+calc.error);
+ const match:Match={...prior,basis,state:'manual',approved:true,reason:input.reference.trim()};
+ return {...session,matches:session.matches.map(m=>m===prior?match:m),bookDispositions:[],movementsReviewed:false,reviews:[...session.reviews,{at:basis.at,action:'comparison-basis',fieldId,bookId,reason:input.reviewer+': '+input.reference+' | '+basis.fieldUnit+' → '+basis.bookUnit+' × '+basis.factor+' | '+basis.bookDate+' / '+basis.countDate+' | receipts '+basis.receipts+' / issues '+basis.issues}]};
+}
 export function reviewMatch(session: AccountingSession, fieldId: string, bookId: string, reason: string, action: 'confirm' | 'reject' | 'discovered' = 'confirm'): AccountingSession {
   if (session.status !== 'review' || !reason.trim()) throw new Error('المراجعة تتطلب عملية مفتوحة وسببًا / Open review and reason required');
   const f = fieldRows(session).find(f => f.id === fieldId); const b = balances(session).find(b => b.id === bookId);
@@ -176,6 +196,7 @@ export function approveAccounting(session: AccountingSession, reason: string): A
   if (conflictingMatches(session.matches).size) throw new Error('توجد مطابقات مكررة / Duplicate matches require review');
   if (fieldRows(session).some(f => !covered.has(f.id)) || session.matches.some(m => !m.approved) || accountingRows(session).some(r => r.state === 'pending' || r.state === 'unit_conflict')) throw new Error('توجد حالات معلقة يجب مراجعتها / Pending records require review');
   if(accountingRows(session).some(r=>r.state==='not_counted'||r.state==='asset_absence'))throw new Error('Unreviewed book records: document missing or deferred status');
+  if(accountingRows(session).some(r=>r.state==='movement_pending'))throw new Error('Review intervening movements for each inventory match');
   if (datesDiffer(session) && !session.movementsReviewed) throw new Error('راجع الحركات بين تاريخ الرصيد والعد / Review intervening movements');
   return { ...session, status: 'approved', reviews: [...session.reviews, { at: Date.now(), action: 'approved', fieldId: '', bookId: '', reason }] };
 }
@@ -183,5 +204,5 @@ export function accountingMetrics(session: AccountingSession) {
   const rows = accountingRows(session); const shortage = rows.filter(r => r.state === 'shortage'); const surplus = rows.filter(r => r.state === 'surplus');
   const financial = new Map<string, { shortage: number; surplus: number }>();
   for (const r of rows) if (r.value !== null && r.book) { const currency = r.book.currency || 'غير محددة / Unspecified'; const prev = financial.get(currency) ?? { shortage: 0, surplus: 0 }; if (r.value < 0) prev.shortage += -r.value; else prev.surplus += r.value; financial.set(currency, prev); }
-  return { book: balances(session).length, physical: fieldRows(session).length, matched: rows.filter(r => r.state === 'matched').length, shortage: shortage.length, surplus: surplus.length, uncounted: rows.filter(r => r.state === 'not_counted').length, pending: rows.filter(r=>['pending','unit_conflict','not_counted','asset_absence'].includes(r.state)).length + fieldRows(session).filter(f=>!session.matches.some(m=>(m.fieldIds??[m.fieldId]).includes(f.id))).length, missing:rows.filter(r=>r.state==='missing').length,deferred:rows.filter(r=>r.state==='deferred').length, unvalued: [...shortage, ...surplus].filter(r => r.value === null).length, damaged: fieldRows(session).filter(f => f.condition === 'damaged').length, financial };
+  return { book: balances(session).length, physical: fieldRows(session).length, matched: rows.filter(r => r.state === 'matched').length, shortage: shortage.length, surplus: surplus.length, uncounted: rows.filter(r => r.state === 'not_counted').length, pending: rows.filter(r=>['pending','unit_conflict','movement_pending','not_counted','asset_absence'].includes(r.state)).length + fieldRows(session).filter(f=>!session.matches.some(m=>(m.fieldIds??[m.fieldId]).includes(f.id))).length, missing:rows.filter(r=>r.state==='missing').length,deferred:rows.filter(r=>r.state==='deferred').length, unvalued: [...shortage, ...surplus].filter(r => r.value === null).length, damaged: fieldRows(session).filter(f => f.condition === 'damaged').length, financial };
 }

@@ -7,7 +7,7 @@ import type { AccountingSession } from './accounting/model';
 import { parseBalances } from './accounting/engine';
 import { displayCell } from './print-model';
 const item=sanitizeCatalog({id:'i',name:'مضخة',code:'0001',barcode:'001'},'c');
-const count:FieldCount={id:'count',sessionId:'s',item,qty:0,locationId:'',condition:'damaged',notes:'test',fieldDescription:'',custodian:'',unit:'piece',at:1,by:'tester',source:'manual',recountOf:'',discovered:false,needsReview:false};
+const count:FieldCount={id:'count',sessionId:'s',item,qty:0,locationId:'',condition:'damaged',notes:'test',fieldDescription:'',custodian:'',unit:'piece',at:Date.parse('2026-11-24'),by:'tester',source:'manual',recountOf:'',discovered:false,needsReview:false};
 const bundle:FieldBundle={schemaVersion:2,exportId:'e',exportedAt:'2026-11-24',company:{id:'c',name:'Test'},session:{id:'s',companyId:'c',name:'Audit',date:'2026-11-24',owner:'tester',committee:'',type:'mixed',mode:'quantity',status:'active',locationIds:[],revision:1,catalog:[item],createdAt:1,catalogVersion:'v'},catalog:[item],counts:[count],locations:[],auditLog:[],photos:[{id:'p',countId:'count',mime:'image/png',at:1,data:'test'}]};
 const accounting:AccountingSession={id:'a',companyId:'c',companyName:'Test',name:'Accounting',cutoff:'2026-11-24',scope:'',createdAt:1,status:'review',fields:[bundle],snapshots:[{id:'snap',importedAt:1,rows:parseBalances([{name:'مضخة',code:'0001',bookQty:10,unitCost:3,currency:'SAR',unit:'piece'}])}],matches:[],reviews:[],movementsReviewed:false};
 describe('Print report models',()=>{
