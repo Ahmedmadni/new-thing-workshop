@@ -394,7 +394,7 @@ describe("Phase 02 business rules", () => {
   it("does not approve a rerun match against a manually reserved balance", () => {
     const a = accounting();
     const b = a.fields[0]!;
-    b.counts[0] = { ...count(), item: { ...item(), code: "manual-only", barcodes: [] } };
+    b.counts[0] = { ...count(), item: { ...item(), name: "Manual identification", code: "manual-only", barcodes: [] } };
     b.counts.push({ ...count(2), id: "second" });
     a.matches = [{ fieldId: "count", bookId: "book", state: "manual", reason: "reviewed", approved: true }];
     const next = refreshMatches(a);
