@@ -159,6 +159,43 @@ public final class SmokeRunner extends Instrumentation {
   waitFor(w,contains("JARD Smoke Reconciliation"),"Restored accounting reconciliation");
   clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);click(w,"قفل");
  }
+ private android.view.accessibility.AccessibilityNodeInfo printControl(String id,String text)throws Exception{
+  long end=SystemClock.elapsedRealtime()+45000;
+  while(SystemClock.elapsedRealtime()<end){
+   android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+   if(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().contains("printspooler")){
+    java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes=root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id);
+    for(android.view.accessibility.AccessibilityNodeInfo node:nodes)if(node.isEnabled()&&node.isVisibleToUser())return node;
+    android.view.accessibility.AccessibilityNodeInfo node=findNative(root,text);if(node!=null)return node;
+   }
+   SystemClock.sleep(300);
+  }
+  throw new AssertionError("Print dialog control not found: "+text);
+ }
+ private void savePdf(String filename)throws Exception{
+  // Android Print Framework's built-in Save as PDF destination, not an HTML mock.
+  android.view.accessibility.AccessibilityNodeInfo save=printControl("print_button","Save");
+  nativeClick(save);
+  android.view.accessibility.AccessibilityNodeInfo name=awaitNative("title", "JARD.pdf");
+  Bundle args=new Bundle();args.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,filename);
+  if(!name.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))throw new AssertionError("Unable to name PDF output");
+  saveDocument();
+ }
+ private void pdfAcceptance(WebView w)throws Exception{
+  enableNativeIds();
+  route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Field audit for PDF");
+  clickPrefix(w,"JARD Smoke Audit");assertCount(w);
+  click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-report-paper')&&"+contains("JARD Smoke Item"),"Field print preview");
+  click(w,"طباعة / حفظ PDF");savePdf("JARD-Smoke-Field.pdf");
+  click(w,"إغلاق");
+  route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault screen for PDF");
+  fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");
+  waitFor(w,contains("JARD Smoke Reconciliation"),"Accounting PDF session");
+  clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);
+  click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-report-paper')&&"+contains("JARD Smoke Item"),"Accounting print preview");
+  click(w,"طباعة / حفظ PDF");savePdf("JARD-Smoke-Accounting.pdf");
+  click(w,"إغلاق");click(w,"قفل");
+ }
  private String contains(String s){return "document.body.innerText.includes("+org.json.JSONObject.quote(s)+")";}
  @Override public void onStart(){
   Bundle result=new Bundle();Activity activity=null;
@@ -168,7 +205,8 @@ public final class SmokeRunner extends Instrumentation {
    waitFor(w,contains("لوحة العمل"),"Offline home did not load");
    waitFor(w,"window.isSecureContext&&!!crypto.subtle&&!!indexedDB&&!!window.JardAndroid","Local secure context and native bridge");
    route(w,"/companies");waitFor(w,"location.hash.includes('companies')&&!!document.querySelector('h1')&&document.querySelector('h1').textContent.includes('الشركات')","Companies route");
-   if("restore".equals(phase)){restoreAcceptance(w);}
+   if("pdf".equals(phase)){pdfAcceptance(w);}
+   else if("restore".equals(phase)){restoreAcceptance(w);}
    else if("files".equals(phase)){fileAcceptance(w);}
    else if("create".equals(phase)){
     click(w,"إضافة شركة");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent==='الاسم العربي')","Company form");

@@ -33,4 +33,7 @@ grep -q "INSTRUMENTATION_CODE: -1" android-smoke-restore.txt
 adb shell am force-stop com.jard.inventory
 run_phase verify
 adb shell am force-stop com.jard.inventory
+run_phase pdf
+python3 scripts/check-android-pdf.py
+adb shell am force-stop com.jard.inventory
 adb logcat -d -t 1000 > android-smoke-logcat.txt

@@ -18,3 +18,6 @@
 - On a disposable CI emulator only, validate exported files, clear app-private data, restore both saved backups using the native picker, unlock with the original synthetic password, check delivered quantity 7 and -3 / -15 SAR reconciliation, and force-stop/recheck. The restore confirmation is accepted by the test. This is not a destructive action on a user's device. Native picker behavior and physical device validation still need confirmed CI results.
 
 - Android DocumentsUI may append `.json` to a custom backup extension because the underlying MIME is JSON. Verification accepts the original extension or the observed `.json` suffix, while validating the envelope kind and checksum. Native test clicks use visible enabled controls and a touch fallback; the test remains fail-closed on actual missing or corrupt output.
+
+## Print Framework PDF acceptance
+- The PDF phase follows successful restore and verifies the actual Android print-to-PDF pipeline for the field and accounting reports, using the native print spooler and document picker. Independent poppler checks validate PDF signature, page count, landscape layout and extracted report content. This does not establish full visual quality on every printer or device, nor barcode label dimensional accuracy. No physical printer or hardware is required for this CI test.
