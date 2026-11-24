@@ -12,14 +12,15 @@ export async function createTeamAssignment(id:string){
  });
  return packBackup('jard-team-assignment',b);
 }
-export async function parseTeamAssignment(text:string){
- const b=validateFieldBackup(await unpackBackup(text,'jard-team-assignment'));
+function validateAssignment(value:unknown){
+ const b=validateFieldBackup(value);
  const s=b.sessions[0];
  if(b.companies.length!==1||b.sessions.length!==1||!s||s.status!=='draft'||!s.owner.trim()||!s.locationIds.length||b.counts.length||b.photos.length||b.exports.length||s.locationIds.some(id=>!b.locations.some(l=>l.id===id))||JSON.stringify(b.catalog)!==JSON.stringify(s.catalog))throw new Error('Invalid team assignment');
  return b;
 }
-export async function importTeamAssignment(b:FieldBackup){
- const s=b.sessions[0];if(!s)throw new Error('Missing assignment');
+export async function parseTeamAssignment(text:string){return validateAssignment(await unpackBackup(text,'jard-team-assignment'));}
+export async function importTeamAssignment(input:FieldBackup){
+ const b=validateAssignment(input);const s=b.sessions[0];if(!s)throw new Error('Missing assignment');
  await fieldDb.transaction('rw',fieldDb.tables,async()=>{
   const current=await fieldDb.sessions.where('companyId').equals(s.companyId).toArray();
   if(current.some(x=>x.id===s.id))throw new Error('Assignment already imported');
