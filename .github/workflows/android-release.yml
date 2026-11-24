@@ -1,0 +1,68 @@
+name: JARD Android production signing
+on:
+  workflow_dispatch:
+    inputs:
+      acceptance_confirmed:
+        description: 'Physical-device acceptance and recovery tests passed; approve signing only'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: jard-android-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' && inputs.acceptance_confirmed
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: android-production
+    steps:
+      - name: Require green checks for this exact main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for workflow in quality.yml android.yml; do
+            count=$(gh api --method GET "repos/$REPO/actions/workflows/$workflow/runs" -f head_sha="$SHA" -f event=push -f status=success --jq '[.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success")] | length')
+            test "$count" -gt 0 || { echo "Missing successful main checks: $workflow"; exit 1; }
+          done
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: bun install --frozen-lockfile
+      - run: bunx --no-install tsc --noEmit
+      - run: bun run test
+      - run: bunx --no-install vite build --config vite.android.config.ts --mode android
+      - run: |
+          test -s dist-android/android.html
+          mkdir -p android/app/src/main/assets/web
+          cp -R dist-android/. android/app/src/main/assets/web/
+          gradle -p android :app:assembleRelease
+      - name: Sign release using the owner's persistent key
+        env:
+          JARD_KEYSTORE_B64: ${{ secrets.JARD_KEYSTORE_B64 }}
+          JARD_STORE_PASSWORD: ${{ secrets.JARD_STORE_PASSWORD }}
+          JARD_KEY_PASSWORD: ${{ secrets.JARD_KEY_PASSWORD }}
+          JARD_KEY_ALIAS: ${{ secrets.JARD_KEY_ALIAS }}
+          JARD_SIGNER_SHA256: ${{ vars.JARD_SIGNER_SHA256 }}
+        run: bash scripts/sign-android-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARD-signed-release
+          path: release-output/
+          if-no-files-found: error
+          retention-days: 30
