@@ -1,5 +1,5 @@
 import { fieldDb, fieldLog, uid } from './db';
-import { internalConflict } from './barcode';
+import { internalConflict,identifiers,isInternalBarcode } from './barcode';
 import {expandScope,scopeOverlap,typeOverlap} from './scope';
 import {checkAudio,MAX_AUDIO_PER_COUNT,MAX_SESSION_AUDIO_BYTES} from './audio';
 import { checkPhoto, MAX_PHOTOS_PER_COUNT, MAX_SESSION_PHOTO_BYTES } from './photos';
@@ -9,16 +9,17 @@ export async function importCatalog(rows: Record<string, unknown>[], companyId: 
   const existing = await fieldDb.catalog.where('companyId').equals(companyId).toArray();
   const history=[...(await fieldDb.sessions.where('companyId').equals(companyId).toArray()).flatMap(s=>s.catalog),...(await fieldDb.counts.toArray()).map(c=>c.item).filter(i=>i.companyId===companyId)];
   const accepted: CatalogItem[] = []; const errors: string[] = []; const conflicts: string[] = [];
+  const ids=new Set(existing.map(i=>i.id)),codes=new Set(existing.map(i=>i.code).filter(Boolean)),assets=new Set(existing.map(i=>i.assetNumber).filter(Boolean)),barcodes=new Set(existing.flatMap(i=>i.barcodes));
+  const reserved=new Map<string,Set<string>>();const reserve=(i:CatalogItem)=>{for(const v of identifiers(i).filter(isInternalBarcode)){const owners=reserved.get(v)??new Set<string>();owners.add(i.id);reserved.set(v,owners);}};for(const i of [...existing,...history])reserve(i);
   for (const [index, row] of rows.entries()) {
     try {
       const item = sanitizeCatalog(row, companyId, kind);
-      const pool = [...existing, ...accepted];
-      if(internalConflict(item,[...pool,...history])){errors.push(`${index+1}: Internal barcode conflict / تعارض باركود داخلي`);continue;}
-      if (pool.some(i => (item.code && i.code === item.code) || (item.assetNumber && i.assetNumber === item.assetNumber))) {
+      if(identifiers(item).some(v=>{const owners=reserved.get(v);return !!owners&&(owners.size>1||!owners.has(item.id));})){errors.push(`${index+1}: Internal barcode conflict / تعارض باركود داخلي`);continue;}
+      if (ids.has(item.id)||codes.has(item.code)||assets.has(item.assetNumber)) {
         errors.push(`${index + 1}: كود أو رقم أصل مكرر / Duplicate identifier`); continue;
       }
-      if (pool.some(i => item.barcodes.some(b => i.barcodes.includes(b)))) conflicts.push(`${index + 1}: باركود مشترك — يلزم الاختيار عند المسح / Shared barcode`);
-      accepted.push(item);
+      if (item.barcodes.some(b => barcodes.has(b))) conflicts.push(`${index + 1}: باركود مشترك — يلزم الاختيار عند المسح / Shared barcode`);
+      accepted.push(item);ids.add(item.id);if(item.code)codes.add(item.code);if(item.assetNumber)assets.add(item.assetNumber);for(const b of item.barcodes)barcodes.add(b);reserve(item);
     } catch (e) { errors.push(`${index + 1}: ${e instanceof Error ? e.message : 'Invalid record'}`); }
   }
   await fieldDb.catalog.bulkAdd(accepted);

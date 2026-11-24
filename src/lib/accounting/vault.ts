@@ -2,12 +2,13 @@ import Dexie from 'dexie';
 import type { VaultData } from './model';
 import { packBackup,unpackBackup } from '../backup-envelope';
 import { encodePhoto,decodePhoto } from '../field/photos';
-interface Encrypted { id: string; salt: number[]; iv: number[]; bytes: number[] }
+interface Encrypted { id: string; salt: number[]; iv: number[]; bytes: number[] | Uint8Array<ArrayBuffer> }
 const database = new Dexie('jard-accounting-vault'); database.version(1).stores({ encrypted: 'id' });
 const table=database.table<Encrypted,string>('encrypted');
-let key: CryptoKey | null = null; let salt: Uint8Array<ArrayBuffer> | null = null; let version:string|null=null;
+let key: CryptoKey | null = null; let salt: Uint8Array<ArrayBuffer> | null = null; let version:string|null=null;let epoch=0;
 const fingerprint=(record:Encrypted|undefined)=>record?record.salt.join(',')+':'+record.iv.join(','):null;
-export const lockVault = () => { key = null; salt = null; version=null; };
+export const lockVault = () => { epoch++;key = null; salt = null; version=null; };
+export const vaultIsUnlocked=()=>key!==null;
 export async function vaultExists() { return !!await table.get('vault'); }
 async function derive(password:string,currentSalt:Uint8Array<ArrayBuffer>){
  if(password.length<8)throw new Error('كلمة المرور 8 أحرف على الأقل / Password must have at least 8 characters');
@@ -22,13 +23,13 @@ async function decrypt(record:Encrypted,derived:CryptoKey):Promise<VaultData>{
  }catch{throw new Error('كلمة المرور غير صحيحة أو الملف تالف / Incorrect password or damaged vault');}
 }
 export async function unlockVault(password: string): Promise<VaultData> {
-  lockVault();const record=await table.get('vault');
+  lockVault();const ticket=epoch;const record=await table.get('vault');
   const currentSalt=record?new Uint8Array(record.salt):crypto.getRandomValues(new Uint8Array(16));
   const derived=await derive(password,currentSalt);
   const data=record?await decrypt(record,derived):{sessions:[]};
+  if(ticket!==epoch)throw Error('Vault unlock cancelled');
   key=derived;salt=currentSalt;version=fingerprint(record);
-  if(!record)await saveVault(data);
-  return data;
+  try{if(!record)await saveVault(data);if(ticket!==epoch)throw Error('Vault unlock cancelled');return data;}catch(e){if(ticket===epoch)lockVault();throw e;}
 }
 export async function saveVault(data: VaultData) {
   if(!key||!salt)throw new Error('الخزنة مقفلة / Vault locked');
@@ -36,15 +37,15 @@ export async function saveVault(data: VaultData) {
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,new TextEncoder().encode(JSON.stringify(data)));
   if(key!==k)throw new Error('Vault locked');
-  const next={id:'vault',salt:Array.from(s),iv:Array.from(iv),bytes:Array.from(new Uint8Array(bytes))};
+  const next={id:'vault',salt:Array.from(s),iv:Array.from(iv),bytes:new Uint8Array(bytes)};
   await database.transaction('rw',table,async()=>{if(key!==k||fingerprint(await table.get('vault'))!==expected)throw new Error('Vault changed in another operation; reopen it');await table.put(next);});
   if(key===k)version=fingerprint(next);
 }
 async function packRecord(record:Encrypted){return packBackup('jard-vault-backup',{salt:encodePhoto(new Uint8Array(record.salt)),iv:encodePhoto(new Uint8Array(record.iv)),bytes:encodePhoto(new Uint8Array(record.bytes))});}
 export async function createVaultBackup(){
  if(!key)throw new Error('Vault locked');
- const record=await table.get('vault');if(!record||fingerprint(record)!==version)throw new Error('Vault changed; reopen it');
- return packRecord(record);
+ const ticket=epoch;const record=await table.get('vault');if(ticket!==epoch||!key||!record||fingerprint(record)!==version)throw new Error('Vault changed; reopen it');
+ const backup=await packRecord(record);if(ticket!==epoch||!key)throw Error('Vault locked');return backup;
 }
 export async function restoreVaultBackup(text:string,password:string,currentPassword?:string){
  const value=await unpackBackup(text,'jard-vault-backup');
@@ -53,7 +54,7 @@ export async function restoreVaultBackup(text:string,password:string,currentPass
  if(typeof r['salt']!=='string'||typeof r['iv']!=='string'||typeof r['bytes']!=='string')throw new Error('Invalid vault backup');
  const s=decodePhoto(r['salt']);const iv=decodePhoto(r['iv']);const bytes=decodePhoto(r['bytes']);
  if(s.length!==16||iv.length!==12||bytes.length<16)throw new Error('Invalid vault backup');
- const next={id:'vault',salt:Array.from(s),iv:Array.from(iv),bytes:Array.from(bytes)};
+ const next={id:'vault',salt:Array.from(s),iv:Array.from(iv),bytes:new Uint8Array(bytes)};
  const data=await decrypt(next,await derive(password,new Uint8Array(s)));
  const existing=await table.get('vault');
  if(existing){if(!currentPassword)throw new Error('Current vault password required');await decrypt(existing,await derive(currentPassword,new Uint8Array(existing.salt)));}

@@ -1,10 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef,useState } from 'react';
 import { LockKeyhole, Unlock, Plus } from 'lucide-react';
 import { meta, useCompany } from '@/lib/hooks';
 import { AccountingWorkspace } from '@/components/AccountingWorkspace';
 import { usePrefs } from '@/lib/prefs';
-import { lockVault, unlockVault, saveVault } from '@/lib/accounting/vault';
+import { lockVault, unlockVault, saveVault,vaultIsUnlocked } from '@/lib/accounting/vault';
 import type { VaultData, AccountingSession } from '@/lib/accounting/model';
 import { PageHeader } from '@/components/AppShell';
 import { Button } from '@/components/ui/button';
@@ -23,20 +23,36 @@ function Accounting() {
   const { company } = useCompany();
   const [sid, setSid] = useState(''); const [creating, setCreating] = useState(false);
   const [name, setName] = useState(''); const [scope, setScope] = useState(''); const [cutoff, setCutoff] = useState(new Date().toISOString().slice(0, 10));
+  const generation=useRef(0);const inFlight=useRef(false);const [notice,setNotice]=useState('');
+  const close=()=>{generation.current++;lockVault();setData(null);setPassword('');setSid('');setCreating(false);setName('');setScope('');setError('');};
   const current = data?.sessions.find(s => s.id === sid);
-  const persist = async (next: VaultData) => { await saveVault(next); setData(next); };
+  const persist=async(next:VaultData)=>{if(inFlight.current)throw Error('Another save is in progress');inFlight.current=true;const ticket=generation.current;try{await saveVault(next);if(ticket!==generation.current||!vaultIsUnlocked())throw Error('Vault locked');setData(next);}finally{inFlight.current=false;}};
   const saveSession = async (next: AccountingSession) => { if (!data) return; await persist({ sessions: data.sessions.map(s => s.id === next.id ? next : s) }); };
   const create = async () => { if (!data || !company || !name.trim()) return; setBusy(true); try { const session: AccountingSession = { id: crypto.randomUUID(), companyId: company.id, companyName: company.nameAr, name: name.trim(), cutoff, scope, createdAt: Date.now(), status: 'review', fields: [], snapshots: [], matches: [], reviews: [], movementsReviewed: false }; await persist({ sessions: [...data.sessions, session] }); setSid(session.id); setCreating(false); setName(''); } catch (e) { setError(String(e)); } finally { setBusy(false); } };
-  useEffect(() => () => lockVault(), []);
+  useEffect(()=>()=>{generation.current++;lockVault();},[]);
+  useEffect(()=>{
+    const onHide=()=>{close();};window.addEventListener('pagehide',onHide);return()=>window.removeEventListener('pagehide',onHide);
+  },[]);
+  useEffect(()=>{
+    if(!data)return;
+    const timeout=5*60*1000;let last=Date.now();let timer:ReturnType<typeof setTimeout>;
+    const expire=()=>{close();setNotice(l('تم قفل الخزنة تلقائيًا بعد 5 دقائق من عدم النشاط.','Vault automatically locked after five minutes of inactivity.'));};
+    const check=()=>{const remaining=timeout-(Date.now()-last);if(remaining<=0)expire();else timer=setTimeout(check,remaining);};
+    const activity=()=>{if(Date.now()-last>=timeout){expire();return;}last=Date.now();clearTimeout(timer);timer=setTimeout(check,timeout);};
+    const visibility=()=>{if(!document.hidden){clearTimeout(timer);check();}};
+    timer=setTimeout(check,timeout);window.addEventListener('pointerdown',activity);window.addEventListener('keydown',activity);document.addEventListener('visibilitychange',visibility);
+    return()=>{clearTimeout(timer);window.removeEventListener('pointerdown',activity);window.removeEventListener('keydown',activity);document.removeEventListener('visibilitychange',visibility);};
+  },[!!data,lang]);
   const open = async () => {
-    setBusy(true); setError('');
-    try { setData(await unlockVault(password)); setPassword(''); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    if(busy)return;const ticket=++generation.current;setBusy(true);setError('');setNotice('');
+    try {const next=await unlockVault(password);if(ticket===generation.current&&vaultIsUnlocked()){setData(next);setPassword('');}}
+    catch (e) {if(ticket===generation.current)setError(e instanceof Error ? e.message : String(e));}
     finally { setBusy(false); }
   };
   return <>
-    <PageHeader title={l('المطابقة المحاسبية', 'Accounting reconciliation')} actions={data ? <Button variant="outline" onClick={() => { lockVault(); setData(null); }}><LockKeyhole />{l('قفل', 'Lock')}</Button> : null} />
-    <VaultBackupPanel unlocked={!!data} onRestored={()=>{lockVault();setData(null);setSid('');setPassword('');}}/>
+    <PageHeader title={l('المطابقة المحاسبية', 'Accounting reconciliation')} actions={data ? <Button variant="outline" onClick={()=>close()}><LockKeyhole />{l('قفل', 'Lock')}</Button> : null} />
+    {notice&&<p role="status" className="mb-3 text-sm">{notice}</p>}
+    <VaultBackupPanel key={data?'open':'locked'} unlocked={!!data} onRestored={()=>close()}/>
     {!data ? <form className="grid max-w-md gap-4 border-y py-6" onSubmit={e => { e.preventDefault(); void open(); }}>
       <LockKeyhole className="size-8" />
       <label className="grid gap-2"><span className="text-sm">{l('كلمة مرور الخزنة المحلية', 'Local vault password')}</span><input className="field" type="password" minLength={8} required autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>

@@ -1,0 +1,15 @@
+// @vitest-environment node
+import {describe,it,expect} from 'vitest';
+import {suggestMatches,accountingRows,accountingMetrics,datesDiffer,approveAccounting,parseBalances} from './engine';
+import {sanitizeCatalog,type FieldCount,type FieldBundle} from '../field/model';
+import type {AccountingSession} from './model';
+const n=10000,day='2026-11-24';
+function field(i:number):FieldCount{const item=sanitizeCatalog({id:'f'+i,name:'Item '+i,code:'C'+i,unit:'piece'},'c');return {id:'count'+i,sessionId:'s',item,qty:2,unit:'piece',locationId:'',condition:'',notes:'',fieldDescription:'',custodian:'',at:Date.parse(day),by:'A',source:'manual',recountOf:'',discovered:false,needsReview:false};}
+function book(i:number){return parseBalances([{id:'b'+i,name:'Item '+i,code:'C'+i,unit:'piece',bookQty:3,unitCost:5,currency:'SAR',balanceDate:day}])[0]!;}
+function session(fields:FieldCount[],books:ReturnType<typeof book>[]):AccountingSession{const bundle:FieldBundle={schemaVersion:2,exportId:'e',exportedAt:day,company:{id:'c',name:'C'},session:{id:'s',companyId:'c',name:'Audit',date:day,owner:'A',committee:'',type:'mixed',mode:'quantity',status:'delivered',locationIds:[],revision:1,catalog:[],createdAt:1,catalogVersion:'v'},catalog:[],counts:fields,locations:[],auditLog:[]};return {id:'r',companyId:'c',companyName:'C',name:'R',cutoff:day,scope:'',createdAt:1,status:'review',fields:[bundle],snapshots:[{id:'b',importedAt:1,rows:books}],matches:suggestMatches(fields,books),reviews:[],movementsReviewed:false};}
+describe('Indexed accounting',()=>{
+ it('reconciles 10,000 records and verifies quantities and monetary totals',()=>{const start=performance.now();const s=session(Array.from({length:n},(_,i)=>field(i)),Array.from({length:n},(_,i)=>book(i)));const rows=accountingRows(s),m=accountingMetrics(s,rows);expect(rows).toHaveLength(n);expect(m.shortage).toBe(n);expect(m.financial.get('SAR')?.shortage).toBe(n*5);expect(datesDiffer(s)).toBe(false);expect(approveAccounting(s,'checked').status).toBe('approved');console.log('Synthetic 10k reconciliation ms:',Math.round(performance.now()-start));},20000);
+ it('preserves priority, ambiguity and distinct identifier namespaces',()=>{const f=field(1),b=book(1);expect(suggestMatches([f],[b,{...book(2),code:f.item.code}])[0]?.state).toBe('ambiguous');expect(suggestMatches([f],[{...b,id:f.item.id,code:'different'},{...book(2),code:f.item.code}])[0]?.bookId).toBe(f.item.id);expect(suggestMatches([f],[{...b,code:'other',assetNumber:f.item.code,name:'other'}])[0]?.state).toBe('unmatched_field');});
+ it('does not double-count the same candidate reached by two identifiers',()=>{const f=field(1),b=book(1);f.item.assetNumber='A';b.assetNumber='A';expect(suggestMatches([f],[b])[0]?.state).toBe('exact');});
+ it('rejects duplicate book IDs even if input bypasses spreadsheet UI',()=>{const b=book(1),s=session([field(1)],[b,{...book(2),id:b.id}]);expect(accountingRows(s).every(r=>r.value===null)).toBe(true);expect(()=>approveAccounting(s,'checked')).toThrow(/Duplicate book/);});
+});
