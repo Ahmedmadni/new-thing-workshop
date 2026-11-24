@@ -15,6 +15,8 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { PrefsProvider } from "../lib/prefs";
 import { AppShell } from "../components/AppShell";
 import { LocalReady } from "../components/LocalReady";
+import {PwaProvider} from "../lib/pwa";
+import {OfflineNotice} from "../components/PwaPanel";
 
 function NotFoundComponent() {
   return (
@@ -83,7 +85,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     // twitter:image here: every page without its own would inherit the root's preview image.
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      {name:"theme-color",content:"#181818"},
       { title: "JARD | جرد" },
       { name: "description", content: "Professional inventory and fixed asset audit system." },
       { property: "og:title", content: "JARD | جرد" },
@@ -97,6 +100,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      {rel:"manifest",href:"/manifest.webmanifest"},
+      {rel:"apple-touch-icon",href:"/jard-192.png"},
     ],
   }),
   shellComponent: RootShell,
@@ -126,9 +131,9 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <PrefsProvider>
-        <LocalReady><AppShell>
-          <Outlet />
-        </AppShell></LocalReady>
+        <PwaProvider><LocalReady><AppShell>
+          <OfflineNotice/><Outlet />
+        </AppShell></LocalReady></PwaProvider>
       </PrefsProvider>
     </QueryClientProvider>
   );
