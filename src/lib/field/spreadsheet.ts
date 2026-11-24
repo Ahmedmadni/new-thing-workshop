@@ -1,0 +1,57 @@
+import * as XLSX from 'xlsx';
+export const catalogFields = ['name', 'nameEn', 'code', 'assetNumber', 'barcode', 'category', 'unit', 'serial', 'manufacturer', 'model', 'notes'] as const;
+export const bookFields = ['id', 'kind', ...catalogFields, 'bookQty', 'unitCost', 'totalValue', 'acquisitionCost', 'depreciation', 'netValue', 'location', 'custodian', 'balanceDate', 'currency'] as const;
+export const labels: Record<string, [string, string]> = {
+  name: ['البيان', 'Description'], nameEn: ['البيان الإنجليزي', 'English description'], code: ['كود الصنف', 'Item code'],
+  assetNumber: ['رقم الأصل', 'Asset number'], barcode: ['الباركود', 'Barcode'], category: ['التصنيف', 'Category'], unit: ['الوحدة', 'Unit'],
+  serial: ['الرقم التسلسلي', 'Serial number'], manufacturer: ['الشركة المصنعة', 'Manufacturer'], model: ['الموديل', 'Model'], notes: ['الملاحظات', 'Notes'],
+  bookQty: ['الكمية الدفترية', 'Book quantity'], unitCost: ['تكلفة الوحدة', 'Unit cost'], totalValue: ['إجمالي القيمة', 'Total value'],
+  acquisitionCost: ['تكلفة الاقتناء', 'Acquisition cost'], depreciation: ['مجمع الإهلاك', 'Accumulated depreciation'], netValue: ['صافي القيمة الدفترية', 'Net book value'],
+  location: ['الموقع الدفتري', 'Book location'], custodian: ['العهدة', 'Custodian'], balanceDate: ['تاريخ الرصيد', 'Balance date'], currency: ['العملة', 'Currency'], id: ['معرف السجل', 'Record ID'], kind: ['نوع السجل', 'Record kind'],
+};
+const aliases: Record<string, RegExp> = {
+  nameEn: /english|الإنجليزي|الانجليزي/i, assetNumber: /asset\s*(number|id)|رقم\s*الأصل|رقم\s*الاصل/i,
+  code: /item\s*code|sku|^code$|كود|رمز/i, barcode: /bar.?code|باركود/i, serial: /serial|تسلسلي/i,
+  bookQty: /book.*(qty|quant)|balance.*qty|الكمية.*الدفتر|رصيد|^quantity$|^qty$/i,
+  unitCost: /unit.?cost|تكلفة الوحدة|^cost$/i, acquisitionCost: /acquisition|اقتناء/i, depreciation: /depreciation|إهلاك|اهلاك/i,
+  netValue: /net.*value|صافي.*قيمة/i, totalValue: /total.*value|إجمالي.*قيمة/i,
+  location: /location|موقع/i, balanceDate: /balance.*date|تاريخ.*رصيد/i, name: /desc|item.?name|asset.?name|^name$|بيان|اسم/i,
+  category: /category|تصنيف|فئة/i, unit: /^unit$|uom|وحدة/i, manufacturer: /manufact|مصنع|صانع/i,
+  model: /model|موديل|طراز/i, notes: /notes|ملاحظ/i, custodian: /custod|عهدة/i, currency: /currency|عملة/i, id: /^id$|معرف/i, kind: /kind|نوع.*سجل/i,
+};
+export function guessColumns(headers: string[], fields: readonly string[]) {
+  const result: Record<number, string> = {}; const used = new Set<string>();
+  for (const [i, h] of headers.entries()) {
+    const field = Object.keys(aliases).find(f => fields.includes(f) && !used.has(f) && aliases[f]?.test(h));
+    if (field) { result[i] = field; used.add(field); }
+  }
+  return result;
+}
+export function readRows(workbook: XLSX.WorkBook, sheet: string): string[][] {
+  const ws = workbook.Sheets[sheet];
+  return ws ? XLSX.utils.sheet_to_json<string[]>(ws, { header: 1, raw: false, defval: '' }) : [];
+}
+export function mapRows(rows: string[][], mapping: Record<number, string>, fields: readonly string[]) {
+  return rows.filter(r => r.some(c => c.trim())).map(r => {
+    const out: Record<string, unknown> = {};
+    for (const [index, field] of Object.entries(mapping)) if (fields.includes(field)) out[field] = String(r[Number(index)] ?? '').trim();
+    return out;
+  });
+}
+export function safeText(s: string) { return /^[\s]*[=+\-@\t\r]/.test(s) ? `'${s}` : s; }
+export function addSheet(w: XLSX.WorkBook, name: string, rows: Record<string, unknown>[]) {
+  const safe = rows.map(row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'string' ? safeText(v) : v])));
+  const ws = XLSX.utils.json_to_sheet(safe.length ? safe : [{ 'لا توجد سجلات / No records': '' }]);
+  ws['!autofilter'] = { ref: ws['!ref'] ?? 'A1' }; ws['!cols'] = Object.keys(safe[0] ?? {}).map(() => ({ wch: 23 }));
+  XLSX.utils.book_append_sheet(w, ws, name.slice(0, 31));
+  w.Workbook = { ...w.Workbook, Views: [{ RTL: true }] };
+}
+export function download(data: BlobPart, name: string, type = 'application/octet-stream') {
+  const url = URL.createObjectURL(new Blob([data], { type })); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+export function template(kind: string, accounting = false) {
+  const w = XLSX.utils.book_new();
+  const fields = accounting ? bookFields : catalogFields;
+  XLSX.utils.book_append_sheet(w, XLSX.utils.aoa_to_sheet([fields.map(f => labels[f]?.[0] ?? f)]), kind.slice(0, 31));
+  XLSX.writeFile(w, `jard-${accounting ? 'balances' : 'catalog'}-${kind}.xlsx`);
+}

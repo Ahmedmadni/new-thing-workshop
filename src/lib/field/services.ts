@@ -1,0 +1,74 @@
+import { fieldDb, fieldLog, uid } from './db';
+import { activeCounts, sanitizeCatalog, validateCount, type CatalogItem, type FieldSession, type FieldCount, type FieldStatus } from './model';
+export async function importCatalog(rows: Record<string, unknown>[], companyId: string, kind: 'inventory' | 'asset') {
+  const existing = await fieldDb.catalog.where('companyId').equals(companyId).toArray();
+  const accepted: CatalogItem[] = []; const errors: string[] = []; const conflicts: string[] = [];
+  for (const [index, row] of rows.entries()) {
+    try {
+      const item = sanitizeCatalog(row, companyId, kind);
+      const pool = [...existing, ...accepted];
+      if (pool.some(i => (item.code && i.code === item.code) || (item.assetNumber && i.assetNumber === item.assetNumber))) {
+        errors.push(`${index + 1}: كود أو رقم أصل مكرر / Duplicate identifier`); continue;
+      }
+      if (pool.some(i => item.barcodes.some(b => i.barcodes.includes(b)))) conflicts.push(`${index + 1}: باركود مشترك — يلزم الاختيار عند المسح / Shared barcode`);
+      accepted.push(item);
+    } catch (e) { errors.push(`${index + 1}: ${e instanceof Error ? e.message : 'Invalid record'}`); }
+  }
+  await fieldDb.catalog.bulkAdd(accepted);
+  return { imported: accepted.length, errors, conflicts };
+}
+export async function createFieldSession(input: Omit<FieldSession, 'id' | 'createdAt' | 'catalog' | 'revision' | 'catalogVersion'>, useCatalog: boolean) {
+  const all = useCatalog ? await fieldDb.catalog.where('companyId').equals(input.companyId).toArray() : [];
+  const catalog = all.filter(i => input.type === 'mixed' || (input.type === 'inventory' ? i.kind === 'inventory' : i.kind === 'asset'));
+  const session: FieldSession = { ...input, id: uid(), createdAt: Date.now(), catalog, catalogVersion: uid(), revision: 1 };
+  await fieldDb.transaction('rw', fieldDb.sessions, fieldDb.auditLog, async () => { await fieldDb.sessions.add(session); await fieldLog(session.id, 'created'); });
+  return session.id;
+}
+export async function recordCount(sessionId: string, item: CatalogItem, input: Omit<FieldCount, 'id' | 'sessionId' | 'item' | 'at'>) {
+  return fieldDb.transaction('rw', fieldDb.sessions, fieldDb.counts, fieldDb.auditLog, async () => {
+    const session = await fieldDb.sessions.get(sessionId);
+    if (!session) throw new Error('الجلسة غير موجودة / Missing session');
+    const events = await fieldDb.counts.where('sessionId').equals(sessionId).toArray();
+    validateCount(session, item, input.qty, events, input.recountOf);
+    const count: FieldCount = { ...input, id: uid(), sessionId, item, at: Date.now() };
+    await fieldDb.counts.add(count); await fieldLog(sessionId, input.recountOf ? 'recount' : 'count', count.id);
+    if (session.status === 'draft') await fieldDb.sessions.update(sessionId, { status: 'active' });
+    return count;
+  });
+}
+const transitions: Record<FieldStatus, FieldStatus[]> = {
+  draft: ['active', 'archived'], active: ['paused', 'completed'], paused: ['active', 'completed'],
+  completed: ['active', 'delivered'], delivered: ['archived'], archived: [],
+};
+export async function transitionSession(id: string, status: FieldStatus) {
+  await fieldDb.transaction('rw', fieldDb.sessions, fieldDb.auditLog, async () => {
+    const s = await fieldDb.sessions.get(id);
+    if (!s || !transitions[s.status].includes(status)) throw new Error('انتقال غير مسموح / Invalid transition');
+    await fieldDb.sessions.update(id, { status }); await fieldLog(id, status);
+  });
+}
+export async function reopenSession(id: string, reason: string) {
+  if (!reason.trim()) throw new Error('سبب إعادة الفتح مطلوب / Reason required');
+  const s = await fieldDb.sessions.get(id);
+  if (!s || !['delivered', 'archived'].includes(s.status)) throw new Error('الجلسة غير مسلمة / Not delivered');
+  const newId = uid(); const counts = await fieldDb.counts.where('sessionId').equals(id).toArray();
+  await fieldDb.transaction('rw', fieldDb.sessions, fieldDb.counts, fieldDb.auditLog, async () => {
+    await fieldDb.sessions.add({ ...s, id: newId, revision: s.revision + 1, status: 'active', createdAt: Date.now() });
+    const ids = new Map(counts.map(c => [c.id, uid()]));
+    await fieldDb.counts.bulkAdd(counts.map(c => ({ ...c, id: ids.get(c.id) ?? uid(), sessionId: newId, recountOf: ids.get(c.recountOf) ?? '' })));
+    await fieldLog(newId, 'reopened', `${id}: ${reason}`);
+  });
+  return newId;
+}
+export function lookupItems(session: FieldSession, query: string) {
+  const q = query.trim().toLocaleLowerCase();
+  return session.catalog.filter(i => [i.name, i.nameEn, i.code, i.assetNumber, i.serial, i.category, ...i.barcodes].some(v => v.toLocaleLowerCase().includes(q)));
+}
+export function fieldMetrics(sessions: FieldSession[], counts: FieldCount[]) {
+  const effective = activeCounts(counts);
+  return { open: sessions.filter(s => ['draft', 'active', 'paused'].includes(s.status)).length,
+    counted: effective.length, scans: counts.filter(c => c.source === 'scan' || c.source === 'image').length,
+    locations: new Set(effective.map(c => c.locationId).filter(Boolean)).size,
+    discovered: new Set(effective.filter(c => c.discovered).map(c => c.item.id)).size,
+    review: effective.filter(c => c.needsReview).length };
+}

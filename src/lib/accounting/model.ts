@@ -1,0 +1,15 @@
+import type { FieldBundle } from '../field/model';
+export interface BookBalance {
+  id: string; kind: 'inventory' | 'asset'; name: string; code: string; assetNumber: string; barcode: string; serial: string;
+  unit: string; category: string; location: string; custodian: string; balanceDate: string; currency: string;
+  bookQty: number; unitCost: number | null; totalValue: number | null; acquisitionCost: number | null; depreciation: number | null; netValue: number | null;
+}
+export type MatchState = 'exact' | 'suggested' | 'ambiguous' | 'manual' | 'unmatched_field' | 'unmatched_book' | 'duplicate' | 'unit_conflict' | 'location_conflict' | 'pending';
+export interface Match { fieldId: string; bookId: string; state: MatchState; reason: string; approved: boolean }
+export interface AccountingReview { at: number; action: string; fieldId: string; bookId: string; reason: string }
+export interface AccountingSession {
+  id: string; companyId: string; companyName: string; name: string; cutoff: string; scope: string; createdAt: number;
+  status: 'review' | 'approved' | 'archived'; fields: FieldBundle[]; snapshots: { id: string; importedAt: number; rows: BookBalance[] }[];
+  matches: Match[]; reviews: AccountingReview[]; movementsReviewed: boolean;
+}
+export interface VaultData { sessions: AccountingSession[] }

@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application architecture
+- Field pages use only `field-db` and field services; accounting modules may consume explicit sanitized field exports, never the reverse, to prevent financial data leakage.
+- Accounting persistence uses a password-derived AES-GCM local vault with an in-memory key; leaving accounting locks it because separate IndexedDB stores alone are not access control.
+- Legacy migration makes a preserved backup and copies only allowlisted descriptive/count data into the new field store; legacy financial data stays outside field storage.
+- Browser-only persistence and cryptography execute after hydration or user interaction; all core workflows remain offline-capable without server functions.
