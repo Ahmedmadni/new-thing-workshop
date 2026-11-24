@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { db } from "./db";
+import { fieldDb as db } from "./field/db";
 import { usePrefs } from "./prefs";
 
 export function useCompany() {

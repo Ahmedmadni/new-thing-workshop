@@ -3,7 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { useState } from "react";
 import { Plus, Check, Trash2, MapPin } from "lucide-react";
 import { z } from "zod";
-import { db, uid, log } from "@/lib/db";
+import { fieldDb as db, uid } from "@/lib/field/db";
 import { useCompany, meta } from "@/lib/hooks";
 import { usePrefs } from "@/lib/prefs";
 import { PageHeader } from "@/components/AppShell";
@@ -28,7 +28,7 @@ function Companies() {
     if (!r.success) return setErr(t("nameAr"));
     const id = uid();
     await db.companies.add({ ...r.data, id, createdAt: Date.now() });
-    await log("create", "company", id);
+
     set({ companyId: id }); setOpen(false); setErr("");
     setF({ nameAr: "", nameEn: "", crNumber: "", taxNumber: "", address: "", phone: "", currency: "SAR" });
   };

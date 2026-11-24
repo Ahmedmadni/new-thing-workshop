@@ -37,7 +37,7 @@ export async function createPackage(bundle: FieldBundle): Promise<Uint8Array<Arr
   for (const [name, data] of Object.entries(files)) { const bytes = typeof data === 'string' ? encoder.encode(data) : data; zip.file(name, bytes); checksums[name] = await hash(bytes); }
   for (const dir of ['attachments', 'photos', 'voice-notes']) zip.folder(dir);
   zip.file('manifest.json', JSON.stringify({ schemaVersion: 2, exportId: bundle.exportId, exportedAt: bundle.exportedAt, company: bundle.company, sessionId: bundle.session.id, revision: bundle.session.revision, checksums }));
-  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  return new Uint8Array(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
 }
 /** Reject arbitrary injected keys rather than persisting imported payloads blindly. */
 export function validateBundle(value: unknown): FieldBundle {
@@ -66,7 +66,7 @@ export async function parsePackage(bytes: ArrayBuffer): Promise<FieldBundle> {
   const required = ['session.json', 'catalog.json', 'counts.json', 'locations.json', 'audit-log.json', 'field-results.xlsx'];
   for (const name of required) {
     const file = zip.file(name); if (!file || !m.checksums[name]) throw new Error(`Missing ${name}`);
-    const data = await file.async('uint8array'); if (data.byteLength > 50 * 1024 * 1024 || await hash(data) !== m.checksums[name]) throw new Error(`Checksum mismatch: ${name}`);
+    const data = await file.async('uint8array'); if (data.byteLength > 50 * 1024 * 1024 || await hash(new Uint8Array(data)) !== m.checksums[name]) throw new Error(`Checksum mismatch: ${name}`);
   }
   const read = async (name: string): Promise<unknown> => { const f = zip.file(name); if (!f) throw new Error('Missing file'); return JSON.parse(await f.async('string')) as unknown; };
   const bundle = validateBundle({ ...m, session: await read('session.json'), catalog: await read('catalog.json'), counts: await read('counts.json'), locations: await read('locations.json'), auditLog: await read('audit-log.json') });

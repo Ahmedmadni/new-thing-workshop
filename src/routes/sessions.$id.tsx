@@ -1,95 +1,37 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useLiveQuery } from "dexie-react-hooks";
-import { useState } from "react";
-import { ScanLine, RotateCcw } from "lucide-react";
-import { db } from "@/lib/db";
-import { meta } from "@/lib/hooks";
-import { usePrefs } from "@/lib/prefs";
-import { addCount, sessionStats } from "@/lib/services";
-import { PageHeader, StatusBadge } from "@/components/AppShell";
-
-export const Route = createFileRoute("/sessions/$id")({
-  head: () => meta("Audit workspace", "Count items, review discrepancies and manage the audit."),
-  component: Workspace,
-});
-
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { useState } from 'react';
+import { Download, X, RotateCcw, ScanLine } from 'lucide-react';
+import { fieldDb } from '@/lib/field/db';
+import { activeCounts, fieldStatuses, type FieldStatus } from '@/lib/field/model';
+import { transitionSession, reopenSession } from '@/lib/field/services';
+import { exportField } from '@/lib/field/package';
+import { meta } from '@/lib/hooks';
+import { usePrefs } from '@/lib/prefs';
+import { PageHeader } from '@/components/AppShell';
+import { FieldScanner } from '@/components/FieldScanner';
+import { FieldCountEditor } from '@/components/FieldCountEditor';
+import { Button } from '@/components/ui/button';
+export const Route = createFileRoute('/sessions/$id')({ head: () => meta('مساحة الجرد الميداني', 'جدول الجرد الفعلي وسجل العد والتسليم دون أرصدة محاسبية.'), component: Workspace });
 function Workspace() {
-  const { id } = Route.useParams();
-  const { t } = usePrefs();
-  const session = useLiveQuery(() => db.sessions.get(id), [id]);
-  const stats = useLiveQuery(() => sessionStats(id), [id]);
-  const [q, setQ] = useState(""); const [st, setSt] = useState("");
-  const [sel, setSel] = useState<string | null>(null);
-  if (!session) return null;
-  const blind = session.method === "blind";
-  const rows = (stats?.rows ?? []).filter((r) => (!st || r.status === st) && (!q || [r.line.name, r.line.code, r.line.barcode].some((x) => x?.toLowerCase().includes(q.toLowerCase()))));
-  const selected = stats?.rows.find((r) => r.line.id === sel);
-
-  return (
-    <>
-      <PageHeader title={session.name} actions={<>
-        <Link to="/scan" search={{ s: id }} className="btn btn-primary"><ScanLine className="size-4" />{t("scan")}</Link>
-        {session.status !== "review" && <button className="btn" onClick={() => db.sessions.update(id, { status: "review" })}>{t("toReview")}</button>}
-        {session.status === "review" && <button className="btn" onClick={() => db.sessions.update(id, { status: "approved" })}>{t("approve")}</button>}
-      </>} />
-      <div className="mb-4 flex flex-wrap gap-4 text-sm">
-        <span>{t("progress")}: <b className="num">{stats?.progress ?? 0}%</b></span>
-        <span>{t("counted")}: <b className="num">{stats?.counted}/{stats?.total}</b></span>
-        <span>{t("diffs")}: <b className="num">{stats?.diffs}</b></span>
-        <span className="label-xs">{session.status}</span>
-        {blind && <span className="text-warning">{t("blindNote")}</span>}
-      </div>
-      <div className="mb-4 flex gap-2">
-        <input className="field" placeholder={t("search")} value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="field w-44" value={st} onChange={(e) => setSt(e.target.value)}><option value="">{t("status")}</option>
-          {(["not_counted", "matched", "shortage", "surplus", "discovered", "pending_recount"] as const).map((s) => <option key={s} value={s}>{t(s)}</option>)}</select>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-[1fr_320px]">
-        <div className="panel overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50"><tr className="[&>th]:p-3 [&>th]:text-start [&>th]:font-medium [&>th]:text-muted-foreground">
-              <th>#</th><th>{t("code")}</th><th>{t("name")}</th>{!blind && <th>{t("bookQty")}</th>}<th>{t("physQty")}</th>{!blind && <th>{t("diff")}</th>}<th>{t("status")}</th></tr></thead>
-            <tbody className="divide-y">
-              {rows.map((r, i) => (
-                <tr key={r.line.id} onClick={() => setSel(r.line.id)} className={`cursor-pointer [&>td]:p-3 ${sel === r.line.id ? "bg-muted" : "hover:bg-muted/50"}`}>
-                  <td className="num">{i + 1}</td><td className="num">{r.line.code ?? r.line.barcode}</td><td>{r.line.name}</td>
-                  {!blind && <td className="num">{r.line.bookQty ?? "—"}</td>}
-                  <td className="num">{r.physical ?? "—"}</td>
-                  {!blind && <td className="num">{r.diffQty ?? ""}</td>}
-                  <td><StatusBadge s={r.status} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!rows.length && <p className="p-6 text-center text-sm text-muted-foreground">{t("none")}</p>}
-        </div>
-        {selected && <CountPanel key={selected.line.id} sessionId={id} row={selected} />}
-      </div>
-    </>
-  );
-}
-
-function CountPanel({ sessionId, row }: { sessionId: string; row: { line: { id: string; name: string; kind: string; pendingRecount?: boolean | undefined }; counts: { qty: number; at: number; source: string; isRecount?: boolean | undefined }[] } }) {
-  const { t } = usePrefs();
-  const [qty, setQty] = useState(""); const [err, setErr] = useState("");
-  const submit = async () => {
-    if (qty.trim() === "" || isNaN(Number(qty))) return;
-    const recount = !!row.line.pendingRecount;
-    if (row.line.kind === "asset" && row.counts.length && !recount) return setErr(t("alreadyCounted"));
-    await addCount(sessionId, row.line.id, Number(qty), "manual", recount); setQty(""); setErr("");
-  };
-  return (
-    <div className="panel self-start p-4">
-      <div className="mb-3 font-medium">{row.line.name}</div>
-      <div className="flex gap-2">
-        <input className="field num" inputMode="decimal" placeholder={t("qty")} value={qty} onChange={(e) => setQty(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
-        <button className="btn btn-primary" onClick={submit}>{t("record")}</button>
-      </div>
-      {err && <p className="mt-2 text-sm text-destructive">{err}</p>}
-      <button className="btn btn-ghost mt-2 w-full" onClick={() => db.lines.update(row.line.id, { pendingRecount: true })}><RotateCcw className="size-4" />{t("recount")}</button>
-      <div className="mt-3 divide-y text-xs">
-        {row.counts.map((c) => <div key={c.at} className="num flex justify-between py-2"><span>{c.qty}{c.isRecount ? " ↻" : ""}</span><span className="text-muted-foreground">{c.source} · {new Date(c.at).toLocaleString("en-GB")}</span></div>)}
-      </div>
+  const { id } = Route.useParams(); const { lang } = usePrefs(); const l = (ar: string, en: string) => lang === 'ar' ? ar : en; const nav = useNavigate();
+  const session = useLiveQuery(() => fieldDb.sessions.get(id), [id]); const events = useLiveQuery(() => fieldDb.counts.where('sessionId').equals(id).toArray(), [id]) ?? [];
+  const locations = useLiveQuery(() => fieldDb.locations.toArray(), []) ?? [];
+  const [q, setQ] = useState(''); const [selected, setSelected] = useState(''); const [scanner, setScanner] = useState(false); const [message, setMessage] = useState(''); const [format, setFormat] = useState<'xlsx' | 'csv' | 'json' | 'jard'>('jard'); const [sort, setSort] = useState('time');
+  const counts = activeCounts(events); const rows = counts.filter(c => [c.item.name, c.item.code, c.item.assetNumber, c.item.serial].some(v => v.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => sort === 'name' ? a.item.name.localeCompare(b.item.name) : b.at - a.at);
+  const chosen = counts.find(c => c.id === selected); const uncounted = session?.catalog.filter(i => !counts.some(c => c.item.id === i.id)) ?? [];
+  if (!session) return <p className="text-muted-foreground">{l('الجلسة غير موجودة', 'Session not found')}</p>;
+  const change = async (s: FieldStatus) => { try { await transitionSession(id, s); } catch (e) { setMessage(String(e)); } };
+  const reopen = async () => { const reason = window.prompt(l('سبب إعادة الفتح', 'Reason for reopening')); if (!reason) return; try { const next = await reopenSession(id, reason); await nav({ to: '/sessions/$id', params: { id: next } }); } catch (e) { setMessage(String(e)); } };
+  return <><PageHeader title={session.name} actions={<><Button variant="outline" onClick={() => setScanner(!scanner)}><ScanLine />{l('مسح وتسجيل', 'Scan & count')}</Button>{session.status === 'active' && <><Button variant="outline" onClick={() => void change('paused')}>{l('إيقاف مؤقت', 'Pause')}</Button><Button onClick={() => void change('completed')}>{l('إكمال الجرد', 'Complete')}</Button></>}{['paused', 'completed'].includes(session.status) && <Button variant="outline" onClick={() => void change('active')}>{l('استكمال', 'Resume')}</Button>}{session.status === 'completed' && <Button onClick={() => void change('delivered')}>{l('تسليم وقفل', 'Deliver & lock')}</Button>}{['delivered', 'archived'].includes(session.status) && <Button variant="outline" onClick={() => void reopen()}><RotateCcw />{l('إعادة فتح بإصدار جديد', 'Reopen new revision')}</Button>}</>} />
+    <div className="mb-5 flex flex-wrap gap-5 border-y py-4 text-sm"><span>{fieldStatuses[session.status][lang === 'ar' ? 0 : 1]} · v{session.revision}</span><span>{l('سجلات مجردة', 'Counted records')}: <b className="num">{counts.length}</b></span><span>{l('عمليات العد', 'Count events')}: <b className="num">{events.length}</b></span>{session.catalog.length > 0 && <span>{l('تغطية الدليل', 'Catalog coverage')}: <b className="num">{Math.round((session.catalog.length - uncounted.length) / session.catalog.length * 100)}%</b></span>}</div>
+    <div className="mb-4 flex flex-wrap gap-2"><input className="field min-w-40 flex-1" placeholder={l('البحث في النتائج', 'Search results')} value={q} onChange={e => setQ(e.target.value)} /><select className="field max-w-32" value={sort} onChange={e => setSort(e.target.value)}><option value="time">{l('الأحدث', 'Newest')}</option><option value="name">{l('البيان', 'Name')}</option></select><select aria-label="Export format" className="field max-w-28" value={format} onChange={e => setFormat(e.target.value as typeof format)}>{['jard', 'xlsx', 'csv', 'json'].map(f => <option key={f}>{f}</option>)}</select><Button variant="outline" onClick={() => void exportField(id, format).catch(e => setMessage(String(e)))}><Download />{l('تصدير', 'Export')}</Button></div>
+    {message && <p role="alert" className="mb-3 text-destructive">{message}</p>}
+    <div className={`grid gap-5 ${(scanner || chosen) ? 'xl:grid-cols-[minmax(0,1fr)_340px]' : ''}`}>
+      <div className="min-w-0 overflow-x-auto border-y"><table className="w-full text-sm"><thead className="bg-muted"><tr>{['#', l('البيان', 'Description'), l('الكود / الأصل', 'Code / Asset'), l('الباركود', 'Barcode'), l('الكمية الفعلية', 'Physical qty'), l('الوحدة', 'Unit'), l('الموقع', 'Location'), l('الحالة', 'Condition'), l('القائم بالجرد', 'Counted by'), l('الوقت', 'Time')].map(h => <th key={h} className="p-3 text-start whitespace-nowrap">{h}</th>)}</tr></thead><tbody>{rows.map((c, index) => <tr key={c.id} className="border-t hover:bg-muted/50"><td className="p-3 num">{index + 1}</td><td className="p-3"><Button variant="link" className="h-auto whitespace-normal p-0 text-start" onClick={() => { setSelected(c.id); setScanner(false); }}>{c.item.name}</Button></td>{[c.item.code || c.item.assetNumber, c.item.barcodes.join(', '), c.qty, c.unit, locations.find(v => v.id === c.locationId)?.name ?? '—', c.condition, c.by, new Date(c.at).toLocaleString('en-GB')].map((v, i) => <td key={i} className="p-3 whitespace-nowrap">{v || (v === 0 ? 0 : '—')}</td>)}</tr>)}</tbody></table>{!rows.length && <p className="p-8 text-center text-muted-foreground">{l('لم تُسجل نتائج بعد', 'No counts recorded')}</p>}</div>
+      {scanner && <FieldScanner session={session} />}
+      {chosen && !scanner && <div className="fixed inset-x-0 bottom-0 z-30 max-h-[85dvh] overflow-y-auto rounded-t-lg border bg-background p-5 shadow-lg xl:static xl:max-h-none xl:rounded-none xl:border-0 xl:shadow-none"><Button aria-label={l('إغلاق التفاصيل', 'Close details')} size="icon" variant="ghost" className="mb-3" onClick={() => setSelected('')}><X /></Button><FieldCountEditor key={chosen.id} session={session} item={chosen.item} previous={chosen} onSaved={() => setSelected('')} /><h3 className="mb-2 mt-5 text-sm font-medium">{l('سجل العد السابق', 'Count history')}</h3>{events.filter(e => e.item.id === chosen.item.id).map(e => <p className="border-t py-2 text-xs num" key={e.id}>{e.qty} · {e.source} · {new Date(e.at).toLocaleString('en-GB')}</p>)}</div>}
     </div>
-  );
+    {uncounted.length > 0 && <details className="mt-5 border-t py-4"><summary className="cursor-pointer text-sm">{l('سجلات الدليل غير المجردة', 'Uncounted catalog records')} ({uncounted.length})</summary><div className="mt-3 flex flex-wrap gap-2">{uncounted.slice(0, 50).map(i => <span key={i.id} className="text-sm text-muted-foreground">{i.name} ·</span>)}</div></details>}
+  </>;
 }

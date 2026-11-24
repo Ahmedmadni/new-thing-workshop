@@ -1,77 +1,28 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useLiveQuery } from "dexie-react-hooks";
-import { Plus, Play, Upload, ScanLine } from "lucide-react";
-import { db } from "@/lib/db";
-import { useCompany, meta } from "@/lib/hooks";
-import { usePrefs } from "@/lib/prefs";
-import { sessionStats } from "@/lib/services";
-import { PageHeader } from "@/components/AppShell";
-
-export const Route = createFileRoute("/")({
-  head: () => meta("Dashboard", "Live overview of the active inventory and fixed asset audit."),
-  component: Dashboard,
-});
-
-function Dashboard() {
-  const { t } = usePrefs();
-  const { company, loading } = useCompany();
-  const sessions = useLiveQuery(
-    async () => (company ? (await db.sessions.where("companyId").equals(company.id).sortBy("createdAt")).reverse() : []),
-    [company?.id],
-  );
-  const active = sessions?.find((s) => !["closed", "archived", "approved"].includes(s.status));
-  const stats = useLiveQuery(() => (active ? sessionStats(active.id) : undefined), [active?.id]);
-
-  if (loading) return null;
-  if (!company)
-    return (
-      <div className="panel mx-auto mt-16 max-w-md p-8 text-center">
-        <p className="mb-4 text-muted-foreground">{t("noCompany")}</p>
-        <Link to="/companies" className="btn btn-primary"><Plus className="size-4" />{t("addCompany")}</Link>
-      </div>
-    );
-
-  const kpis = [
-    { k: "total", v: stats?.total ?? 0 }, { k: "counted", v: stats?.counted ?? 0 },
-    { k: "remaining", v: stats?.remaining ?? 0 }, { k: "diffs", v: stats?.diffs ?? 0 },
-  ] as const;
-
-  return (
-    <>
-      <PageHeader title={t("home")} />
-      <div className="mb-6 grid gap-1 text-sm">
-        <span className="label-xs">{t("currentCompany")}</span>
-        <span className="text-lg font-medium">{company.nameAr}{company.nameEn ? ` · ${company.nameEn}` : ""}</span>
-      </div>
-
-      <section className="panel mb-6 p-5">
-        <div className="mb-4 flex items-center justify-between gap-2">
-          <div><div className="label-xs">{t("activeSession")}</div><div className="font-medium">{active?.name ?? t("none")}</div></div>
-          {active && <div className="num text-3xl font-semibold">{stats?.progress ?? 0}%</div>}
-        </div>
-        <div className="mb-5 h-1.5 overflow-hidden rounded-full bg-secondary"><div className="h-full bg-primary transition-all" style={{ width: `${stats?.progress ?? 0}%` }} /></div>
-        <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border md:grid-cols-4">
-          {kpis.map((x) => (
-            <div key={x.k} className="bg-card p-4"><div className="label-xs">{t(x.k)}</div><div className="num mt-1 text-2xl font-semibold">{x.v}</div></div>
-          ))}
-        </div>
+import { createFileRoute, Link } from '@tanstack/react-router';
+import { ScanLine, ArrowUpLeft, Scale, ClipboardList, Package, Upload, MapPin } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { fieldDb } from '@/lib/field/db';
+import { fieldMetrics } from '@/lib/field/services';
+import { useCompany, meta } from '@/lib/hooks';
+import { usePrefs } from '@/lib/prefs';
+import { PageHeader } from '@/components/AppShell';
+export const Route = createFileRoute('/')({ head: () => meta('مساحات العمل', 'JARD — الجرد الميداني المستقل والمطابقة المحاسبية المحلية.'), component: Home });
+function Home() {
+  const { lang } = usePrefs(); const l = (ar: string, en: string) => lang === 'ar' ? ar : en; const { company } = useCompany();
+  const sessions = useLiveQuery(() => company ? fieldDb.sessions.where('companyId').equals(company.id).toArray() : [], [company?.id]) ?? [];
+  const counts = useLiveQuery(() => fieldDb.counts.where('sessionId').anyOf(sessions.map(s => s.id)).toArray(), [sessions.map(s => s.id).join(',')]) ?? [];
+  const metrics = fieldMetrics(sessions, counts);
+  return <><PageHeader title={l('JARD · جرد', 'JARD')} /><p className="mb-8 text-muted-foreground">{company?.nameAr ?? l('لم تُحدد شركة', 'No company selected')}</p>
+    <div className="grid gap-8 md:grid-cols-2">
+      <section className="border-t-2 border-foreground py-6"><ScanLine className="mb-5 size-8" /><h2 className="mb-6 text-xl font-semibold">{l('الجرد الميداني', 'Field inventory')}</h2>
+        <Link to="/sessions/new" className="btn btn-primary mb-5 w-full">{l('بدء عملية جرد', 'Start field inventory')}<ArrowUpLeft className="size-4" /></Link>
+        <div className="grid gap-1">{[{ to: '/sessions', label: l('جلسات الجرد', 'Field sessions'), icon: ClipboardList }, { to: '/items', label: l('الدليل التعريفي', 'Field catalog'), icon: Package }, { to: '/import', label: l('استيراد الدليل', 'Import catalog'), icon: Upload }, { to: '/scan', label: l('المسح وتسجيل العد', 'Scan and count'), icon: ScanLine }, { to: '/companies', label: l('الشركات والمواقع', 'Companies & locations'), icon: MapPin }].map(n => <Link key={n.to} to={n.to} className="flex items-center gap-3 border-b py-3 text-sm hover:bg-muted"><n.icon className="size-4" />{n.label}</Link>)}</div>
       </section>
-
-      <div className="mb-8 grid grid-cols-2 gap-2 md:grid-cols-4">
-        <Link to="/sessions/new" className="btn btn-primary"><Plus className="size-4" />{t("newSession")}</Link>
-        {active ? <Link to="/sessions/$id" params={{ id: active.id }} className="btn"><Play className="size-4 rtl:rotate-180" />{t("resume")}</Link> : <span className="btn opacity-45"><Play className="size-4" />{t("resume")}</span>}
-        <Link to="/import" className="btn"><Upload className="size-4" />{t("importExcel")}</Link>
-        <Link to="/scan" className="btn"><ScanLine className="size-4" />{t("scanCamera")}</Link>
-      </div>
-
-      <h2 className="mb-3 text-sm font-medium text-muted-foreground">{t("recent")}</h2>
-      <div className="panel divide-y">
-        {sessions?.length ? sessions.slice(0, 6).map((s) => (
-          <Link key={s.id} to="/sessions/$id" params={{ id: s.id }} className="flex items-center justify-between p-4 hover:bg-muted/50">
-            <span>{s.name}</span><span className="label-xs num">{s.date} · {s.status}</span>
-          </Link>
-        )) : <p className="p-4 text-sm text-muted-foreground">{t("none")}</p>}
-      </div>
-    </>
-  );
+      <section className="border-t-2 border-foreground py-6"><Scale className="mb-5 size-8" /><h2 className="mb-6 text-xl font-semibold">{l('المطابقة المحاسبية', 'Accounting reconciliation')}</h2>
+        <Link to="/accounting" className="btn btn-primary mb-5 w-full">{l('فتح مساحة المطابقة', 'Open reconciliation')}<ArrowUpLeft className="size-4" /></Link>
+        <ul className="divide-y text-sm">{[l('استيراد نتائج الفرق الميدانية', 'Import field team results'), l('استيراد الأرصدة المحاسبية', 'Import accounting balances'), l('مراجعة المطابقات والفروقات', 'Review matches and discrepancies'), l('التقارير وأرشيف المطابقة', 'Reports and reconciliation archive')].map(v => <li className="py-3" key={v}>{v}</li>)}</ul>
+      </section>
+    </div>
+    <h2 className="mb-3 mt-8 font-medium">{l('النشاط الميداني', 'Field activity')}</h2><div className="grid grid-cols-2 gap-4 border-y py-5 lg:grid-cols-6">{[[l('جلسات مفتوحة', 'Open sessions'), metrics.open], [l('سجلات مجردة', 'Counted records'), metrics.counted], [l('عمليات المسح', 'Scans'), metrics.scans], [l('مواقع العمل', 'Locations'), metrics.locations], [l('سجلات مكتشفة', 'Discovered'), metrics.discovered], [l('للمراجعة', 'Needs review'), metrics.review]].map(([label, value]) => <div key={label}><div className="label-xs">{label}</div><div className="num mt-2 text-2xl">{value}</div></div>)}</div>
+  </>;
 }
