@@ -197,3 +197,10 @@
 .jard-smart-table .jard-pinned{position:sticky;inset-inline-start:0;z-index:1;box-shadow:0 0 0 1px var(--border)}
 .jard-smart-table th.jard-pinned{z-index:3}
 .jard-table-compact th,.jard-table-compact td{padding:.3rem .5rem;font-size:.8rem}
+
+/* Responsive workspace shell and scan controls. */
+.jard-content{max-width:1680px}
+.jard-mobile-header{padding-top:max(.5rem,env(safe-area-inset-top))}
+.jard-scan-container{container-type:inline-size;min-width:0}
+@container (min-width:720px){.jard-scan-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}.jard-scan-layout>div:first-child{position:sticky;top:1rem}}
+@media (min-width:768px) and (max-width:1050px){.jard-sidebar{width:72px}.jard-sidebar nav a{justify-content:center;padding-inline:.5rem}.jard-sidebar nav a>span,.jard-sidebar nav .label-xs,.jard-sidebar>a>div,.jard-sidebar>a>svg:last-child:not(:first-child){display:none}.jard-sidebar>button{font-size:0}}
