@@ -16,6 +16,8 @@ import {
   matchLabels,
 } from "@/lib/accounting/engine";
 import { exportAccounting } from "@/lib/accounting/reports";
+import { accountingPrintReport } from "@/lib/accounting/print-report";
+import { PrintReportPreview } from "./PrintReport";
 import {
   readFieldPackage,
   fieldResultFields,
@@ -35,6 +37,7 @@ export function AccountingWorkspace({
   const { lang } = usePrefs();
   const l = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const [tab, setTab] = useState("sources");
+  const [printOpen,setPrintOpen]=useState(false);
   const [error, setError] = useState("");
   const [fieldId, setFieldId] = useState("");
   const [bookId, setBookId] = useState("");
@@ -74,6 +77,7 @@ export function AccountingWorkspace({
   };
   return (
     <section className="grid gap-5">
+      {printOpen&&<PrintReportPreview report={accountingPrintReport(session,lang)} lang={lang} onClose={()=>setPrintOpen(false)}/>}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">{session.name}</h2>
@@ -88,8 +92,9 @@ export function AccountingWorkspace({
             disabled={!session.matches.length}
           >
             <Download />
-            {l("تصدير التقرير", "Export report")}
+            {l("تصدير Excel", "Export Excel")}
           </Button>
+          <Button variant="outline" disabled={!session.fields.length&&!session.snapshots.length} onClick={()=>setPrintOpen(true)}>{l("تقرير PDF","PDF report")}</Button>
           {!locked && (
             <Button
               disabled={busy}
