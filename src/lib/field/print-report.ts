@@ -5,7 +5,8 @@ export function fieldPrintReport(b: FieldBundle, lang: ReportLanguage): PrintRep
   const ids = new Set(active.map(c=>c.id)); const counted = new Set(active.map(c=>c.item.id));
   const uncounted = b.catalog.filter(i=>!counted.has(i.id));
   const location = (id: string) => b.locations.find(v=>v.id===id)?.name ?? id;
-  const status = (c: string) => ({good:l('سليم','Good'), damaged:l('تالف','Damaged'), maintenance:l('يحتاج صيانة','Maintenance')}[c] ?? c);
+  const conditions: Record<string,string> = {good:l('سليم','Good'), damaged:l('تالف','Damaged'), maintenance:l('يحتاج صيانة','Maintenance')};
+  const status = (c: string) => conditions[c] ?? c;
   const final = ['delivered','archived'].includes(s.status);
   return {
     title:l('محضر ونتائج الجرد الميداني','Field inventory minutes and results'), company:b.company.name, session:s.name, reference:s.id+' · v'+s.revision, final,

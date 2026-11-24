@@ -19,11 +19,18 @@ export function ReportDocument({ report, lang, includePhotos }: { report: PrintR
 }
 export function PrintReportPreview({report,lang,onClose}:{report:PrintReport;lang:ReportLanguage;onClose:()=>void}){
   const l=bilingual(lang);const [photos,setPhotos]=useState(true);const [busy,setBusy]=useState(false);const [error,setError]=useState('');
-  const root=useRef<HTMLDivElement>(null);const close=useRef<HTMLButtonElement>(null);const mounted=useRef(true);
-  useEffect(()=>{mounted.current=true;const previous=document.activeElement as HTMLElement|null;close.current?.focus();return()=>{mounted.current=false;previous?.focus();};},[]);
+  const portal=useRef<HTMLDivElement>(null);const root=useRef<HTMLDivElement>(null);const close=useRef<HTMLButtonElement>(null);const mounted=useRef(true);
+  useEffect(()=>{
+    mounted.current=true;
+    const previous=document.activeElement as HTMLElement|null;
+    const siblings=Array.from(document.body.children).filter((el):el is HTMLElement=>el instanceof HTMLElement&&el!==portal.current&&!['SCRIPT','STYLE','LINK'].includes(el.tagName)).map(el=>({el,inert:el.inert}));
+    const overflow=document.body.style.overflow;
+    siblings.forEach(({el})=>{el.inert=true;});document.body.style.overflow='hidden';close.current?.focus();
+    return()=>{mounted.current=false;siblings.forEach(({el,inert})=>{el.inert=inert;});document.body.style.overflow=overflow;previous?.focus();};
+  },[]);
   const print=async()=>{if(busy)return;setBusy(true);setError('');try{await document.fonts?.ready;await Promise.all(Array.from(root.current?.querySelectorAll('img')??[]).map(img=>img.decode()));if(mounted.current)window.print();}catch{if(mounted.current)setError(l('تعذر تجهيز الصور أو الطباعة. تحقق من المعاينة.','Unable to prepare images or print. Check preview.'));}finally{if(mounted.current)setBusy(false);}};
   if(typeof document==='undefined')return null;
-  return createPortal(<div className="jard-print-portal" role="dialog" aria-modal="true" aria-label={report.title} onKeyDown={e=>{if(e.key==='Escape'&&!busy)onClose();}}>
+  return createPortal(<div ref={portal} className="jard-print-portal" role="dialog" aria-modal="true" aria-label={report.title} onKeyDown={e=>{if(e.key==='Escape'&&!busy)onClose();}}>
     <div className="jard-print-toolbar" dir={lang==='ar'?'rtl':'ltr'}>
       <Button ref={close} variant="outline" onClick={onClose} disabled={busy}><X/>{l('إغلاق','Close')}</Button>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={photos} disabled={busy} onChange={e=>setPhotos(e.target.checked)}/>{l('تضمين الصور','Include photos')}</label>
