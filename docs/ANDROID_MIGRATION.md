@@ -23,3 +23,5 @@
 - The PDF phase follows successful restore and verifies the actual Android print-to-PDF pipeline for the field and accounting reports, using the native print spooler and document picker. Independent poppler checks validate PDF signature, page count, landscape layout and extracted report content. This does not establish full visual quality on every printer or device, nor barcode label dimensional accuracy. No physical printer or hardware is required for this CI test.
 
 - Print acceptance diagnosis: the first attempt passed export/restore but did not locate the print spooler Save control. Retry recognizes platform-specific save controls and records accessibility hierarchy, print service state and logcat even on failure. PDF acceptance remains pending.
+
+- Native print diagnostics confirmed Android Print Spooler had rendered two preview pages but was waiting at Select a printer. The acceptance test explicitly chooses Save as PDF on a fresh installation before the save action, then checks the real files.

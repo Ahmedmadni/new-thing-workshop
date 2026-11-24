@@ -171,7 +171,7 @@ public final class SmokeRunner extends Instrumentation {
   for(String id:new String[]{"print_button","save_button","action_button"}){
    for(android.view.accessibility.AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id))if(n.isEnabled()&&n.isVisibleToUser())return n;
   }
-  for(String label:new String[]{"Save","Save as PDF","Save to PDF","Print","حفظ","حفظ بتنسيق PDF"}){
+  for(String label:new String[]{"Save","Save PDF","Save to PDF","Print","حفظ","حفظ بتنسيق PDF"}){
    android.view.accessibility.AccessibilityNodeInfo n=findNative(root,label);
    if(n!=null&&n.isClickable()&&n.isEnabled())return n;
   }
@@ -180,9 +180,26 @@ public final class SmokeRunner extends Instrumentation {
  private void savePdf(String filename)throws Exception{
   long end=SystemClock.elapsedRealtime()+60000;
   android.view.accessibility.AccessibilityNodeInfo save=null;
+  boolean destinationOpened=false;
+  boolean pdfSelected=false;
   while(SystemClock.elapsedRealtime()<end){
    android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
-   save=findPrintSave(root);if(save!=null)break;
+   if(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().contains("printspooler")){
+    // Fresh installations start with "Select a printer". Explicitly select PDF
+    // before looking for a save action; never rely on a remembered destination.
+    android.view.accessibility.AccessibilityNodeInfo choose=findNative(root,"Select a printer");
+    if(!destinationOpened&&choose!=null){
+     java.util.List<android.view.accessibility.AccessibilityNodeInfo> spinners=root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/destination_spinner");
+     nativeClick(spinners.isEmpty()?choose:spinners.get(0));destinationOpened=true;SystemClock.sleep(400);continue;
+    }
+    if(destinationOpened&&!pdfSelected){
+     android.view.accessibility.AccessibilityNodeInfo pdf=findNative(root,"Save as PDF");
+     if(pdf==null)pdf=findNative(root,"Save to PDF");
+     if(pdf!=null){nativeClick(pdf);pdfSelected=true;SystemClock.sleep(400);continue;}
+    }
+    save=findPrintSave(root);if(save!=null&&(!destinationOpened||pdfSelected))break;
+    save=null;
+   }
    SystemClock.sleep(400);
   }
   if(save==null)throw new AssertionError("Print dialog Save control not found: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
