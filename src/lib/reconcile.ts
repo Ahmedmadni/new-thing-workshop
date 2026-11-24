@@ -1,7 +1,7 @@
 export type MatchStatus =
   | "not_counted" | "matched" | "shortage" | "surplus" | "discovered" | "pending_recount";
 
-export interface CountLike { qty: number; at: number; isRecount?: boolean }
+export interface CountLike { qty: number; at: number; isRecount?: boolean | undefined }
 
 /** Effective physical quantity: latest count entry (earlier counts are kept, never replaced). Undefined = not entered. */
 export function effectiveQty(counts: CountLike[]): number | undefined {
