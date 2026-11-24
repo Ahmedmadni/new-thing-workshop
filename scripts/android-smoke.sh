@@ -21,5 +21,16 @@ run_phase verify
 adb shell am force-stop com.jard.inventory
 run_phase files
 python3 scripts/check-android-exports.py
+field_file=$(adb shell find /sdcard/Download -maxdepth 1 -name "*.jardbackup" | tr -d "\r" | head -n 1 | xargs basename)
+vault_file=$(adb shell find /sdcard/Download -maxdepth 1 -name "*.jardvault" | tr -d "\r" | head -n 1 | xargs basename)
+test -n "$field_file" && test -n "$vault_file"
+# Only this disposable CI emulator is cleared. External exported files remain.
+adb shell am force-stop com.jard.inventory
+adb shell pm clear com.jard.inventory
+adb shell am instrument -w -r -e phase restore -e fieldFile "$field_file" -e vaultFile "$vault_file" "$runner" | tee android-smoke-restore.txt
+grep -q "JARD_SMOKE_PASS restore" android-smoke-restore.txt
+grep -q "INSTRUMENTATION_CODE: -1" android-smoke-restore.txt
+adb shell am force-stop com.jard.inventory
+run_phase verify
 adb shell am force-stop com.jard.inventory
 adb logcat -d -t 1000 > android-smoke-logcat.txt

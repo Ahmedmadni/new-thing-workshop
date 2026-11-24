@@ -13,3 +13,6 @@
 
 ## 0.17.0 — Native file acceptance
 - A third emulator phase requests actual Android document creation, selects Downloads when the drawer is available and saves JARD, field Excel, accounting Excel, field backup and encrypted vault backup. A separate Python verifier reads the actual bytes via adb and checks ZIP hashes, quantity, variance, leading zeros, separation of book fields and backup envelope checksums. This is not an actual restore or print-to-PDF test. Physical cameras, system variants, stable signing and upgrade remain outstanding.
+
+## External backup restore acceptance
+- On a disposable CI emulator only, validate exported files, clear app-private data, restore both saved backups using the native picker, unlock with the original synthetic password, check delivered quantity 7 and -3 / -15 SAR reconciliation, and force-stop/recheck. The restore confirmation is accepted by the test. This is not a destructive action on a user's device. Native picker behavior and physical device validation still need confirmed CI results.

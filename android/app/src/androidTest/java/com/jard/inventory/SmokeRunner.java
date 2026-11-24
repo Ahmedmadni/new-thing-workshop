@@ -15,7 +15,8 @@ import org.json.JSONTokener;
 /** Runs real application UI and WebView, no test hooks in production code. */
 public final class SmokeRunner extends Instrumentation {
  private String phase;
- @Override public void onCreate(Bundle args){super.onCreate(args);phase=args.getString("phase","create");start();}
+ private String fieldFile,vaultFile;
+ @Override public void onCreate(Bundle args){super.onCreate(args);phase=args.getString("phase","create");fieldFile=args.getString("fieldFile","");vaultFile=args.getString("vaultFile","");start();}
  private WebView find(View v){if(v instanceof WebView)return (WebView)v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){WebView w=find(g.getChildAt(i));if(w!=null)return w;}}return null;}
  private Object js(WebView w,String source)throws Exception{
   ArrayBlockingQueue<String> q=new ArrayBlockingQueue<>(1);
@@ -105,6 +106,41 @@ public final class SmokeRunner extends Instrumentation {
   click(w,"تنزيل نسخة مشفرة");saveDocument();waitFor(w,contains("تحقق من حفظ الملف"),"Encrypted backup saved acknowledgement");
   click(w,"قفل");
  }
+ private void enableNativeIds(){
+  android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();
+  info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;getUiAutomation().setServiceInfo(info);
+ }
+ private void openDocument(WebView w,String selector,String filename)throws Exception{
+  if(filename.isEmpty())throw new AssertionError("Missing exported filename");
+  String q=org.json.JSONObject.quote(selector);
+  if(!Boolean.TRUE.equals(js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return false;el.click();return true})()")))throw new AssertionError("Missing restore input");
+  // Wait until Android's document picker has opened; choose the exact saved file.
+  awaitNative("toolbar","Recent");
+  android.view.accessibility.AccessibilityNodeInfo menu=nativeNode("Show roots",false);
+  if(menu==null)menu=nativeNode("Open navigation drawer",false);
+  if(menu!=null){nativeClick(menu);nativeClick(awaitNative("jard_nonexistent","Downloads"));}
+  nativeClick(awaitNative("jard_nonexistent",filename));
+ }
+ private void restoreAcceptance(WebView w)throws Exception{
+  enableNativeIds();
+  if(Boolean.TRUE.equals(js(w,contains("JARD Smoke Company"))))throw new AssertionError("Restore must start from cleared data");
+  route(w,"/settings");waitFor(w,contains("النسخ الاحتياطي الميداني"),"Empty backup screen");
+  openDocument(w,"input[aria-label='اختيار نسخة للاستعادة']",fieldFile);
+  waitFor(w,contains("معاينة النسخة بعد التحقق"),"Validated real field backup");
+  click(w,"استعادة");waitFor(w,contains("تمت الاستعادة بنجاح"),"Field backup restored");
+  route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Restored audit");
+  clickPrefix(w,"JARD Smoke Audit");assertCount(w);waitFor(w,contains("مسلمة"),"Restored delivered status");
+  route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Empty vault screen");
+  openDocument(w,"input[accept*='jardvault']",vaultFile);
+  waitFor(w,"!!document.querySelector('input[aria-label=\\\"كلمة مرور النسخة\\\"]')","Encrypted backup selected");
+  // Set the password through the real React input. Confirmation is exercised
+  // separately from the document picker; the test accepts the restore prompt.
+  if(!Boolean.TRUE.equals(js(w,"(()=>{const i=document.querySelector('input[aria-label=\\\"كلمة مرور النسخة\\\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'jard-smoke-password');i.dispatchEvent(new Event('input',{bubbles:true}));window.confirm=()=>true;return true})()")))throw new AssertionError("Backup password");
+  click(w,"استعادة الخزنة");waitFor(w,contains("تمت الاستعادة. افتح الخزنة"),"Encrypted backup restored");
+  fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");
+  waitFor(w,contains("JARD Smoke Reconciliation"),"Restored accounting reconciliation");
+  clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);click(w,"قفل");
+ }
  private String contains(String s){return "document.body.innerText.includes("+org.json.JSONObject.quote(s)+")";}
  @Override public void onStart(){
   Bundle result=new Bundle();Activity activity=null;
@@ -114,7 +150,8 @@ public final class SmokeRunner extends Instrumentation {
    waitFor(w,contains("لوحة العمل"),"Offline home did not load");
    waitFor(w,"window.isSecureContext&&!!crypto.subtle&&!!indexedDB&&!!window.JardAndroid","Local secure context and native bridge");
    route(w,"/companies");waitFor(w,"location.hash.includes('companies')&&!!document.querySelector('h1')&&document.querySelector('h1').textContent.includes('الشركات')","Companies route");
-   if("files".equals(phase)){fileAcceptance(w);}
+   if("restore".equals(phase)){restoreAcceptance(w);}
+   else if("files".equals(phase)){fileAcceptance(w);}
    else if("create".equals(phase)){
     click(w,"إضافة شركة");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent==='الاسم العربي')","Company form");
     fill(w,"الاسم العربي","JARD Smoke Company");click(w,"حفظ");waitFor(w,contains("JARD Smoke Company"),"Company creation");
