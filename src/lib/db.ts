@@ -5,27 +5,27 @@ export type SessionType = "inventory" | "fixed_assets" | "equipment" | "custody"
 export type CountMethod = "normal" | "blind" | "full" | "partial" | "recount";
 export type SessionStatus = "draft" | "open" | "counting" | "review" | "approved" | "closed" | "archived";
 
-export interface Company { id: string; nameAr: string; nameEn?: string; crNumber?: string; taxNumber?: string; address?: string; phone?: string; currency: string; createdAt: number }
-export interface Location { id: string; companyId: string; parentId?: string; name: string; type: string }
+export interface Company { id: string; nameAr: string; nameEn?: string | undefined; crNumber?: string | undefined; taxNumber?: string | undefined; address?: string | undefined; phone?: string | undefined; currency: string; createdAt: number }
+export interface Location { id: string; companyId: string; parentId?: string | undefined; name: string; type: string }
 export interface Item {
-  id: string; companyId: string; kind: ItemKind; code?: string; barcodes: string[]; name: string;
-  category?: string; unit?: string; bookQty?: number; unitCost?: number; locationId?: string;
-  serial?: string; manufacturer?: string; model?: string; custodian?: string; condition?: string;
-  notes?: string; createdAt: number;
+  id: string; companyId: string; kind: ItemKind; code?: string | undefined; barcodes: string[]; name: string;
+  category?: string | undefined; unit?: string | undefined; bookQty?: number | undefined; unitCost?: number | undefined; locationId?: string | undefined;
+  serial?: string | undefined; manufacturer?: string | undefined; model?: string | undefined; custodian?: string | undefined; condition?: string | undefined;
+  notes?: string | undefined; createdAt: number;
 }
 export interface AuditSession {
   id: string; companyId: string; name: string; type: SessionType; method: CountMethod; status: SessionStatus;
-  date: string; owner?: string; committee?: string; locationIds: string[]; createdAt: number;
+  date: string; owner?: string | undefined; committee?: string | undefined; locationIds: string[]; createdAt: number;
 }
 /** Book snapshot frozen at session start; never modified by counts. */
 export interface AuditLine {
-  id: string; sessionId: string; itemId?: string; code?: string; barcode?: string; name: string; unit?: string;
-  locationId?: string; bookQty: number | null; unitCost?: number; kind: ItemKind; pendingRecount?: boolean;
-  condition?: string; notes?: string;
+  id: string; sessionId: string; itemId?: string | undefined; code?: string | undefined; barcode?: string | undefined; name: string; unit?: string | undefined;
+  locationId?: string | undefined; bookQty: number | null; unitCost?: number | undefined; kind: ItemKind; pendingRecount?: boolean | undefined;
+  condition?: string | undefined; notes?: string | undefined;
 }
-export interface CountEntry { id: string; sessionId: string; lineId: string; qty: number; at: number; source: "manual" | "scan" | "voice"; isRecount?: boolean; by?: string }
+export interface CountEntry { id: string; sessionId: string; lineId: string; qty: number; at: number; source: "manual" | "scan" | "voice"; isRecount?: boolean | undefined; by?: string | undefined }
 export interface Evidence { id: string; lineId: string; blob: Blob; at: number }
-export interface AuditLogEntry { id: string; at: number; action: string; entity: string; entityId: string; detail?: string }
+export interface AuditLogEntry { id: string; at: number; action: string; entity: string; entityId: string; detail?: string | undefined }
 
 class JardDB extends Dexie {
   companies!: Table<Company, string>;
