@@ -42,14 +42,14 @@ public class MainActivity extends Activity {
     Uri u=req.getUrl();if(!local(u)||!"GET".equals(req.getMethod()))return blocked();
     String p=u.getPath();if(p==null)return blocked();if(p.equals("/"))p="/android.html";
     if(p.contains("..")||p.contains("\\")||!(p.equals("/android.html")||p.startsWith("/assets/")||p.equals("/favicon.ico")))return blocked();
-    try{Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-Content-Type-Options","nosniff");return new WebResourceResponse(mime(p),null,200,"OK",headers,getAssets().open("web"+p));}catch(IOException e){return blocked();}
+    try{Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");headers.put("X-Content-Type-Options","nosniff");return new WebResourceResponse(mime(p),p.endsWith(".html")||p.endsWith(".js")||p.endsWith(".css")?"UTF-8":null,200,"OK",headers,getAssets().open("web"+p));}catch(IOException e){return blocked();}
    }
    @Override public void onReceivedSslError(WebView v,SslErrorHandler h,android.net.http.SslError e){h.cancel();}
   });
   web.setWebChromeClient(new WebChromeClient(){
    @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams params){
     if(chooser!=null)chooser.onReceiveValue(null);chooser=cb;
-    try{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");String[] types=Arrays.stream(params.getAcceptTypes()).filter(t->t!=null&&t.contains("/")).toArray(String[]::new);if(types.length>0)i.putExtra(Intent.EXTRA_MIME_TYPES,types);i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);startActivityForResult(i,PICK);}catch(Exception e){chooser=null;cb.onReceiveValue(null);}return true;
+    try{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");String[] types=Arrays.stream(params.getAcceptTypes()).filter(t->t!=null&&t.contains("/")).toArray(String[]::new);if(types.length>0&&Arrays.stream(params.getAcceptTypes()).noneMatch(t->t!=null&&t.startsWith(".")))i.putExtra(Intent.EXTRA_MIME_TYPES,types);i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);startActivityForResult(i,PICK);}catch(Exception e){chooser=null;cb.onReceiveValue(null);}return true;
    }
    @Override public void onPermissionRequest(PermissionRequest req){runOnUiThread(()->{
     if(!local(req.getOrigin())||media!=null){req.deny();return;}
@@ -83,6 +83,7 @@ public class MainActivity extends Activity {
   if(request==PICK&&chooser!=null){ValueCallback<Uri[]> cb=chooser;chooser=null;cb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));}
   if(request==SAVE){Export ex; synchronized(this){ex=pending;}if(ex==null)return;if(result!=RESULT_OK||data==null||data.getData()==null){complete(ex,false,"Save cancelled");return;}Uri uri=data.getData();new Thread(()->{try(InputStream in=new FileInputStream(ex.file);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);out.flush();}catch(Exception e){complete(ex,false,"File write failed");return;}complete(ex,true,"Saved");}).start();}
  }
+ @Override protected void onStop(){if(web!=null)web.evaluateJavascript("window.dispatchEvent(new Event('jard-background'))",null);super.onStop();}
  @Override public void onBackPressed(){if(web.canGoBack())web.goBack();else super.onBackPressed();}
  @Override protected void onDestroy(){if(chooser!=null)chooser.onReceiveValue(null);if(media!=null)media.deny();if(web!=null){web.removeJavascriptInterface("JardAndroid");web.destroy();web=null;}super.onDestroy();}
 }

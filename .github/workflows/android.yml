@@ -31,19 +31,64 @@ jobs:
           test -s dist-android/android.html
           mkdir -p android/app/src/main/assets/web
           cp -R dist-android/. android/app/src/main/assets/web/
-      - run: gradle -p android :app:assembleDebug
+      - run: gradle -p android :app:assembleDebug :app:assembleDebugAndroidTest
       - run: |
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK"
           unzip -l "$APK" | grep 'assets/web/android.html'
-          cp "$APK" JARD-0.15.0-debug.apk
-          sha256sum JARD-0.15.0-debug.apk > JARD-0.15.0-debug.sha256
+          cp "$APK" JARD-0.16.0-debug.apk
+          sha256sum JARD-0.16.0-debug.apk > JARD-0.16.0-debug.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: JARD-Android-debug
           path: |
-            JARD-0.15.0-debug.apk
-            JARD-0.15.0-debug.sha256
+            JARD-0.16.0-debug.apk
+            JARD-0.16.0-debug.sha256
           if-no-files-found: error
+      - name: Upload emulator test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARD-Android-instrumentation
+          path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+
+  emulator:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARD-Android-debug
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARD-Android-instrumentation
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash scripts/android-smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JARD-Android-smoke-logs
+          path: android-smoke-*.txt
+          if-no-files-found: ignore

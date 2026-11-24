@@ -41,7 +41,11 @@ export function FieldScanner({ session }: { session: FieldSession }) {
   };
   useEffect(() => { handler.current = handle; });
   const stop = () => { generation.current++; cleanup.current?.(); cleanup.current = null; setRunning(false); setStarting(false); setTorch(false); setHasTorch(false); };
-  useEffect(() => () => { generation.current++; cleanup.current?.(); }, []);
+  useEffect(() => {
+    const background=()=>stop();const visibility=()=>{if(document.hidden)background();};
+    window.addEventListener('jard-background',background);document.addEventListener('visibilitychange',visibility);
+    return()=>{window.removeEventListener('jard-background',background);document.removeEventListener('visibilitychange',visibility);generation.current++;cleanup.current?.();};
+  }, []);
   useEffect(() => { if (locked) { generation.current++; cleanup.current?.(); cleanup.current = null; setRunning(false); setStarting(false); setHasTorch(false); setTorch(false); } }, [locked]);
   const submitCode = async (code: string, explicit = false) => {
     await gate.current.accept(code, async value => { setLastCode(value); await handler.current(value); }, explicit);

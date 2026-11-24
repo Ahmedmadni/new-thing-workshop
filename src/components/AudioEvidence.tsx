@@ -15,7 +15,13 @@ export function AudioEvidence({audio,onChange,previous,disabled,onBusy}:{audio:B
  const [active,setActive]=useState(false),[error,setError]=useState(''),[supported,setSupported]=useState(false);
  const token=useRef(0),rec=useRef<MediaRecorder|null>(null),stream=useRef<MediaStream|null>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),pending=useRef(false);
  const cleanup=()=>{token.current++;if(timer.current)clearTimeout(timer.current);if(rec.current&&rec.current.state!=='inactive')rec.current.stop();stream.current?.getTracks().forEach(t=>t.stop());rec.current=null;stream.current=null;pending.current=false;};
- useEffect(()=>{setSupported(typeof MediaRecorder!=='undefined'&&!!navigator.mediaDevices?.getUserMedia);return()=>cleanup();},[]);
+ useEffect(()=>{
+  setSupported(typeof MediaRecorder!=='undefined'&&!!navigator.mediaDevices?.getUserMedia);
+  const background=()=>{if(rec.current?.state==='recording'){rec.current.stop();}else if(pending.current&&!rec.current){cleanup();setActive(false);onBusy(false);}};
+  const visibility=()=>{if(document.hidden)background();};
+  window.addEventListener('jard-background',background);document.addEventListener('visibilitychange',visibility);
+  return()=>{window.removeEventListener('jard-background',background);document.removeEventListener('visibilitychange',visibility);cleanup();};
+ },[]);
  useEffect(()=>{if(disabled){cleanup();setActive(false);onBusy(false);}},[disabled]);
  async function start(){if(pending.current||disabled||audio.length>=MAX_AUDIO_PER_COUNT)return;pending.current=true;const id=++token.current;setActive(true);onBusy(true);setError('');
  try{
