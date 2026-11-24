@@ -38,6 +38,21 @@ public final class SmokeRunner extends Instrumentation {
   String script="(()=>{const l=[...document.querySelectorAll('label')].find(v=>v.querySelector('span')?.textContent.trim()==="+org.json.JSONObject.quote(label)+");const i=l?.querySelector('input');if(!i)return false;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,"+org.json.JSONObject.quote(value)+");i.dispatchEvent(new Event('input',{bubbles:true}));return true})()";
   if(!Boolean.TRUE.equals(js(w,script)))throw new AssertionError("Missing input "+label);
  }
+ private void clickPrefix(WebView w,String text)throws Exception{
+  String q=org.json.JSONObject.quote(text);
+  waitFor(w,"[...document.querySelectorAll('button,a')].some(v=>v.textContent.trim().startsWith("+q+")&&v.getBoundingClientRect().width>0&&!v.disabled)","Control "+text);
+  if(!Boolean.TRUE.equals(js(w,"(()=>{const b=[...document.querySelectorAll('button,a')].find(v=>v.textContent.trim().startsWith("+q+")&&v.getBoundingClientRect().width>0&&!v.disabled);b.click();return true})()")))throw new AssertionError(text);
+ }
+ private void file(WebView w,String selector,String filename,String content,String mime)throws Exception{
+  String script="(()=>{const el=document.querySelector("+org.json.JSONObject.quote(selector)+");if(!el)return false;const dt=new DataTransfer();dt.items.add(new File(["+org.json.JSONObject.quote(content)+"],"+org.json.JSONObject.quote(filename)+",{type:"+org.json.JSONObject.quote(mime)+"}));el.files=dt.files;el.dispatchEvent(new Event('change',{bubbles:true}));return true})()";
+  if(!Boolean.TRUE.equals(js(w,script)))throw new AssertionError("Missing file input "+selector);
+ }
+ private void assertCount(WebView w)throws Exception{
+  waitFor(w,"[...document.querySelectorAll('tbody tr')].some(r=>r.innerText.includes('JARD Smoke Item')&&[...r.cells].some(c=>c.innerText.trim()==='7'))","Saved physical quantity 7");
+ }
+ private void assertVariance(WebView w)throws Exception{
+  waitFor(w,"[...document.querySelectorAll('tbody tr')].some(r=>r.innerText.includes('JARD Smoke Item')&&[...r.cells].some(c=>c.innerText.trim()==='-3')&&[...r.cells].some(c=>c.innerText.trim()==='-15.00'))","Inventory shortage -3 and value -15");
+ }
  private String contains(String s){return "document.body.innerText.includes("+org.json.JSONObject.quote(s)+")";}
  @Override public void onStart(){
   Bundle result=new Bundle();Activity activity=null;
@@ -50,12 +65,45 @@ public final class SmokeRunner extends Instrumentation {
    if("create".equals(phase)){
     click(w,"إضافة شركة");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent==='الاسم العربي')","Company form");
     fill(w,"الاسم العربي","JARD Smoke Company");click(w,"حفظ");waitFor(w,contains("JARD Smoke Company"),"Company creation");
+    route(w,"/import");waitFor(w,"!!document.querySelector('input[type=file][accept*=csv]')","Catalog import input");
+    file(w,"input[type=file][accept*=csv]","catalog.csv","name,code,barcode,unit,bookQty,unitCost\nJARD Smoke Item,SMOKE001,001234,piece,999,888","text/csv");
+    clickPrefix(w,"اعتماد الاستيراد");waitFor(w,contains("تم استيراد 1"),"Catalog imported");
     route(w,"/sessions/new");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent==='اسم العملية')","New audit form");
     fill(w,"اسم العملية","JARD Smoke Audit");fill(w,"المسؤول","Test reviewer");click(w,"بدء الجرد");waitFor(w,"location.hash.includes('/sessions/')&&!location.hash.includes('/new')&&"+contains("JARD Smoke Audit"),"Audit creation");
+    click(w,"مسح وتسجيل");waitFor(w,"!!document.querySelector('input[aria-label=\"البحث أو الباركود\"]')","Scanner manual search");
+    if(!Boolean.TRUE.equals(js(w,"(()=>{const i=document.querySelector('input[aria-label=\"البحث أو الباركود\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'001234');i.dispatchEvent(new Event('input',{bubbles:true}));return true})()")))throw new AssertionError("Barcode input");
+    clickPrefix(w,"JARD Smoke Item ·");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent.trim()==='الكمية الفعلية *')","Count editor");
+    fill(w,"الكمية الفعلية *","7");fill(w,"الملاحظات","Smoke evidence");
+    click(w,"تسجيل الكمية");assertCount(w);
+    click(w,"إكمال الجرد");waitFor(w,"[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='تسليم وقفل')","Completed status");
+    click(w,"تسليم وقفل");waitFor(w,contains("مسلمة"),"Delivered status");assertCount(w);
+    click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-print-portal')&&"+contains("JARD Smoke Item"),"Field report preview");
+    click(w,"إغلاق");
+    // Read real persisted rows, without changing them, to make the test handoff JSON.
+    js(w,"window.__smokeBundle=null;(()=>{const req=indexedDB.open('jard-field-v2');req.onsuccess=()=>{const db=req.result;const tx=db.transaction(['companies','sessions','counts','locations','auditLog']);const data={};for(const name of ['companies','sessions','counts','locations','auditLog']){const q=tx.objectStore(name).getAll();q.onsuccess=()=>data[name]=q.result;}tx.oncomplete=()=>{const s=data.sessions.find(s=>s.name==='JARD Smoke Audit');const c=data.companies.find(c=>c.id===s.companyId);window.__smokeBundle=JSON.stringify({schemaVersion:2,exportId:crypto.randomUUID(),exportedAt:new Date().toISOString(),company:{id:c.id,name:c.nameAr},session:s,catalog:s.catalog,counts:data.counts.filter(x=>x.sessionId===s.id),locations:data.locations.filter(x=>x.companyId===c.id),auditLog:data.auditLog.filter(x=>x.sessionId===s.id),photos:[],audio:[]});db.close();};};})()");
+    waitFor(w,"typeof window.__smokeBundle==='string'","Read-only field handoff fixture");
+    String bundle=(String)js(w,"window.__smokeBundle");
+    if(bundle.contains("bookQty")||bundle.contains("unitCost"))throw new AssertionError("Financial data leaked into field handoff");
+    route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault password screen");
+    fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");waitFor(w,contains("مطابقة جديدة"),"Vault unlocked");
+    click(w,"مطابقة جديدة");fill(w,"اسم المطابقة","JARD Smoke Reconciliation");click(w,"إنشاء المطابقة");
+    waitFor(w,"!!document.querySelector('input[aria-label=\"حزمة الجرد\"]')","Accounting sources");
+    file(w,"input[aria-label=\"حزمة الجرد\"]","field.json",bundle,"application/json");
+    waitFor(w,contains("JARD Smoke Audit"),"Imported actual field records");
+    String date=(String)js(w,"new Date().toISOString().slice(0,10)");
+    file(w,"input[type=file][accept*=csv]","book.csv","name,code,unit,bookQty,unitCost,balanceDate,currency\nJARD Smoke Item,SMOKE001,piece,10,5,"+date+",SAR","text/csv");
+    clickPrefix(w,"اعتماد الاستيراد");waitFor(w,contains("كشف محفوظ غير قابل للتعديل"),"Book snapshot saved");
+    click(w,"المطابقات والفروقات");click(w,"تنفيذ المطابقة الأولية");assertVariance(w);
+    click(w,"قفل");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault locked");
+
    }else{
     waitFor(w,contains("JARD Smoke Company"),"Company persisted after force stop");
     route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Audit persisted after force stop");
-    waitFor(w,"[...document.querySelectorAll('a')].some(v=>v.textContent.includes('JARD Smoke Audit'))","Persisted audit link");
+    clickPrefix(w,"JARD Smoke Audit");assertCount(w);waitFor(w,contains("مسلمة"),"Delivery persisted");
+    route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault requires password after restart");
+    fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");waitFor(w,contains("JARD Smoke Reconciliation"),"Encrypted reconciliation persisted");
+    clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);
+    click(w,"قفل");
    }
    route(w,"/settings");waitFor(w,contains("نسخة Android المحلية"),"Local Android settings");
    runOnMainSync(()->a.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
