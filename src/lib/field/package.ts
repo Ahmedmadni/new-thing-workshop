@@ -65,7 +65,7 @@ export function validateBundle(value: unknown): FieldBundle {
   if (new Set(counts.map(c => c.id)).size !== counts.length) throw new Error('Duplicate count IDs');
   const photos = validatePhotos(b.photos, new Set(counts.map(c => c.id)));
   return { schemaVersion: 2, photos, exportId: String(b.exportId), exportedAt: String(b.exportedAt), company: { id: String(b.company.id), name: String(b.company.name) }, session, catalog, counts,
-    locations: b.locations.map(l => ({ id: String(l.id), companyId: b.company.id, name: String(l.name), type: String(l.type) })),
+    locations: b.locations.map(l => ({ id: String(l.id), companyId: b.company.id, name: String(l.name), type: String(l.type), ...(l.parentId ? {parentId:String(l.parentId)} : {}) })),
     auditLog: b.auditLog.map(l => ({ id: String(l.id), sessionId: s.id, at: Number(l.at), action: String(l.action), detail: String(l.detail ?? '') })) };
 }
 export async function parsePackage(bytes: ArrayBuffer): Promise<FieldBundle> {

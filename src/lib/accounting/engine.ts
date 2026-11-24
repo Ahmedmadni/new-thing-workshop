@@ -1,4 +1,5 @@
 import { activeCounts } from '../field/model';
+import {bundleScopesOverlap,sameIndividualAsset} from '../field/scope';
 import type { AccountingSession, BookBalance, Match } from './model';
 import type { FieldCount } from '../field/model';
 export function normalizeName(v: string) { return v.normalize('NFKC').toLocaleLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); }
@@ -64,14 +65,19 @@ export function parseBalances(rows: Record<string, unknown>[]): BookBalance[] {
   });
 }
 export function importField(session: AccountingSession, bundle: AccountingSession['fields'][number]) {
+  if(session.status!=='review')throw new Error('Accounting session locked');
   if (bundle.company.id !== session.companyId) throw new Error('الشركة لا تطابق شركة العملية / Company mismatch');
   if (session.fields.some(b => b.session.id === bundle.session.id && b.session.revision === bundle.session.revision)) throw new Error('تم استيراد الجلسة والإصدار بالفعل / Duplicate session/revision');
   if (session.fields.some(b => b.session.id === bundle.session.id || (b.session.catalogVersion === bundle.session.catalogVersion && b.session.catalogVersion))) throw new Error('إصدار بديل أو نطاق متداخل — يلزم استبدال المصدر بعد المراجعة / Overlapping session/version');
-  const overlap = session.fields.some(b => b.session.date === bundle.session.date && (!b.session.locationIds.length || !bundle.session.locationIds.length || b.session.locationIds.some(id => bundle.session.locationIds.includes(id))));
+  if(!['delivered','archived'].includes(bundle.session.status))throw new Error('Field session must be delivered / يجب تسليم الجرد أولًا');
+  const overlap = session.fields.some(b => bundleScopesOverlap(b,bundle));
   if (overlap) throw new Error('نطاق الجرد متداخل أو غير محدد؛ لم يتم دمج النتائج / Overlapping or unspecified scope');
   const importedIds = new Set(session.fields.flatMap(b => b.counts.map(c => c.id)));
   if (bundle.counts.some(c => importedIds.has(c.id))) throw new Error('معرف عد مكرر بين الجلسات / Duplicate count ID across sessions');
-  return { ...session, fields: [...session.fields, bundle], matches: [], movementsReviewed: false };
+  const existing=fieldRows(session);
+  if(activeCounts(bundle.counts).some(c=>existing.some(e=>sameIndividualAsset(c,e))))throw new Error('Duplicate individual asset across teams / أصل فردي مكرر بين الفرق');
+  if(bundle.session.locationIds.length&&bundle.counts.some(c=>!bundle.session.locationIds.includes(c.locationId)))throw new Error('Field count outside assigned scope');
+  return { ...session, fields: [...session.fields, bundle], matches: [], movementsReviewed: false, reviews:[...session.reviews,{at:Date.now(),action:'field-source-imported',fieldId:bundle.session.id,bookId:'',reason:bundle.session.name+' / '+bundle.session.owner+' / v'+bundle.session.revision}] };
 }
 export function discrepancy(field: FieldCount | undefined, book: BookBalance | undefined, approved: boolean) {
   if (!field) return { state: 'not_counted', diff: null, value: null };

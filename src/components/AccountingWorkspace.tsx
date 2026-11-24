@@ -220,6 +220,7 @@ export function AccountingWorkspace({
                   <b>{b.session.name}</b>
                   <p className="label-xs num">
                     {b.session.id} · v{b.session.revision} · {b.counts.length}
+                  </p><p className="label-xs">{b.session.owner||'—'} · {b.session.date} · {b.session.locationIds.map(id=>b.locations.find(loc=>loc.id===id)?.name??id).join(' / ')||l('نطاق مفتوح','Open scope')}
                   </p>
                 </div>
               ))}
