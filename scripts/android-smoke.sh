@@ -21,8 +21,8 @@ run_phase verify
 adb shell am force-stop com.jard.inventory
 run_phase files
 python3 scripts/check-android-exports.py
-field_file=$(adb shell find /sdcard/Download -maxdepth 1 -name "*.jardbackup" | tr -d "\r" | head -n 1 | xargs basename)
-vault_file=$(adb shell find /sdcard/Download -maxdepth 1 -name "*.jardvault" | tr -d "\r" | head -n 1 | xargs basename)
+field_file=$(adb shell find /sdcard/Download -maxdepth 1 -name "*.jardbackup*" | tr -d "\r" | head -n 1 | xargs basename)
+vault_file=$(adb shell find /sdcard/Download -maxdepth 1 -name "*.jardvault*" | tr -d "\r" | head -n 1 | xargs basename)
 test -n "$field_file" && test -n "$vault_file"
 # Only this disposable CI emulator is cleared. External exported files remain.
 adb shell am force-stop com.jard.inventory

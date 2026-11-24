@@ -14,7 +14,7 @@ def adb(*args):
 paths = adb("shell", "find", "/sdcard/Download", "-maxdepth", "1", "-type", "f").decode().splitlines()
 names = {pathlib.PurePosixPath(p).name: p.strip() for p in paths}
 def one(prefix, suffix):
-    matches = [p for n,p in names.items() if n.startswith(prefix) and n.endswith(suffix)]
+    matches = [p for n,p in names.items() if n.startswith(prefix) and (n.endswith(suffix) or (suffix in ('.jardbackup', '.jardvault') and n.endswith(suffix+'.json')))]
     assert len(matches) == 1, (prefix,suffix,names)
     return adb("exec-out","cat",matches[0])
 

@@ -56,20 +56,31 @@ public final class SmokeRunner extends Instrumentation {
  }
  private android.view.accessibility.AccessibilityNodeInfo nativeNode(String label,boolean id){
   android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
-  if(root==null)return null;
-  if(id){for(String pkg:new String[]{"com.google.android.documentsui","com.android.documentsui"}){java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes=root.findAccessibilityNodeInfosByViewId(pkg+":id/"+label);if(!nodes.isEmpty())return nodes.get(0);}}
+  if(root==null||root.getPackageName()==null||!root.getPackageName().toString().endsWith("documentsui"))return null;
+  if(id){for(String pkg:new String[]{"com.google.android.documentsui","com.android.documentsui"}){java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes=root.findAccessibilityNodeInfosByViewId(pkg+":id/"+label);for(android.view.accessibility.AccessibilityNodeInfo node:nodes)if(node.isVisibleToUser()&&node.isEnabled())return node;}}
   else{return findNative(root,label);}
   return null;
  }
  private android.view.accessibility.AccessibilityNodeInfo findNative(android.view.accessibility.AccessibilityNodeInfo n,String label){
   if(n==null)return null;
-  if(label.equalsIgnoreCase(String.valueOf(n.getText()))||label.equalsIgnoreCase(String.valueOf(n.getContentDescription())))return n;
+  if(n.isVisibleToUser()&&n.isEnabled()&&(label.equalsIgnoreCase(String.valueOf(n.getText()))||label.equalsIgnoreCase(String.valueOf(n.getContentDescription()))))return n;
   for(int i=0;i<n.getChildCount();i++){android.view.accessibility.AccessibilityNodeInfo found=findNative(n.getChild(i),label);if(found!=null)return found;}
   return null;
  }
  private void nativeClick(android.view.accessibility.AccessibilityNodeInfo n)throws Exception{
-  for(android.view.accessibility.AccessibilityNodeInfo node=n;node!=null;node=node.getParent()){if(node.isClickable()&&node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))return;}
-  throw new AssertionError("Native control not clickable");
+  String description=String.valueOf(n.getText())+" / "+n.getContentDescription()+" / "+n.getViewIdResourceName();
+  for(android.view.accessibility.AccessibilityNodeInfo node=n;node!=null;node=node.getParent()){
+   if(node.refresh()&&node.isEnabled()&&node.isVisibleToUser()&&node.isClickable()&&node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)){SystemClock.sleep(450);return;}
+  }
+  android.graphics.Rect bounds=new android.graphics.Rect();n.getBoundsInScreen(bounds);
+  if(bounds.isEmpty()||!n.isVisibleToUser())throw new AssertionError("Native control not clickable: "+description);
+  long now=SystemClock.uptimeMillis();
+  android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,bounds.centerX(),bounds.centerY(),0);
+  android.view.MotionEvent up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,bounds.centerX(),bounds.centerY(),0);
+  down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+  boolean ok;try{ok=getUiAutomation().injectInputEvent(down,true)&&getUiAutomation().injectInputEvent(up,true);}finally{down.recycle();up.recycle();}
+  if(!ok)throw new AssertionError("Native tap failed: "+description);
+  SystemClock.sleep(450);
  }
  private android.view.accessibility.AccessibilityNodeInfo awaitNative(String id,String label)throws Exception{
   long end=SystemClock.elapsedRealtime()+30000;
@@ -82,7 +93,7 @@ public final class SmokeRunner extends Instrumentation {
   android.view.accessibility.AccessibilityNodeInfo menu=nativeNode("Show roots",false);
   if(menu==null)menu=nativeNode("Open navigation drawer",false);
   if(menu==null)menu=nativeNode("toolbar",true)==null?null:nativeNode("Show roots",false);
-  if(menu!=null){nativeClick(menu);nativeClick(awaitNative("jard_nonexistent","Downloads"));}
+  if(menu!=null&&nativeNode("Downloads",false)==null){nativeClick(menu);nativeClick(awaitNative("jard_nonexistent","Downloads"));}
   nativeClick(awaitNative("action_menu_save","Save"));
   long end=SystemClock.elapsedRealtime()+30000;
   while(SystemClock.elapsedRealtime()<end){android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();if(root!=null&&"com.jard.inventory".contentEquals(root.getPackageName()))return;SystemClock.sleep(300);}
@@ -113,12 +124,19 @@ public final class SmokeRunner extends Instrumentation {
  private void openDocument(WebView w,String selector,String filename)throws Exception{
   if(filename.isEmpty())throw new AssertionError("Missing exported filename");
   String q=org.json.JSONObject.quote(selector);
-  if(!Boolean.TRUE.equals(js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return false;el.click();return true})()")))throw new AssertionError("Missing restore input");
+  // Use a genuine touch gesture on the input or its visible label.
+  Object point=js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return null;const target=el.classList.contains('sr-only')?(el.closest('label')||el):el;target.scrollIntoView({block:'center'});const r=target.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,devicePixelRatio]})()");
+  if(!(point instanceof org.json.JSONArray))throw new AssertionError("Missing restore input");
+  org.json.JSONArray coords=(org.json.JSONArray)point;int[] location=new int[2];runOnMainSync(()->w.getLocationOnScreen(location));
+  float x=(float)(location[0]+coords.getDouble(0)*coords.getDouble(2)),y=(float)(location[1]+coords.getDouble(1)*coords.getDouble(2));
+  long now=SystemClock.uptimeMillis();android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,x,y,0),up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,x,y,0);
+  down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+  try{if(!getUiAutomation().injectInputEvent(down,true)||!getUiAutomation().injectInputEvent(up,true))throw new AssertionError("Restore file input tap failed");}finally{down.recycle();up.recycle();}
   // Wait until Android's document picker has opened; choose the exact saved file.
   awaitNative("toolbar","Recent");
   android.view.accessibility.AccessibilityNodeInfo menu=nativeNode("Show roots",false);
   if(menu==null)menu=nativeNode("Open navigation drawer",false);
-  if(menu!=null){nativeClick(menu);nativeClick(awaitNative("jard_nonexistent","Downloads"));}
+  if(menu!=null&&nativeNode("Downloads",false)==null){nativeClick(menu);nativeClick(awaitNative("jard_nonexistent","Downloads"));}
   nativeClick(awaitNative("jard_nonexistent",filename));
  }
  private void restoreAcceptance(WebView w)throws Exception{
