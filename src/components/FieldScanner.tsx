@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, ImagePlus, Square, Check, X } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { fieldDb } from '@/lib/field/db';
-import { recordCount, lookupItems } from '@/lib/field/services';
+import { recordCount, lookupItems, linkFieldBarcode } from '@/lib/field/services';
 import { activeCounts, type CatalogItem, type FieldSession, type CountMode } from '@/lib/field/model';
 import { usePrefs } from '@/lib/prefs';
 import { CatalogForm } from './CatalogForm';
@@ -60,9 +60,8 @@ export function FieldScanner({ session }: { session: FieldSession }) {
   };
   const link = async () => {
     if (!chosen || !unknown || !window.confirm(l('تأكيد ربط الباركود بالسجل؟', 'Confirm barcode link?'))) return;
-    const copy = { ...chosen, barcodes: [...new Set([...chosen.barcodes, unknown])] };
-    const catalog = session.catalog.map(i => i.id === copy.id ? copy : i);
-    await fieldDb.sessions.update(session.id, { catalog }); setUnknown(''); setChosen(copy);
+    try { const copy = await linkFieldBarcode(session.id, chosen.id, unknown); setUnknown(''); setChosen(copy); }
+    catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
   };
   return <section className="grid gap-3">
     <select aria-label={l('وضع المسح', 'Scan mode')} className="field" value={mode} onChange={e => setMode(e.target.value as CountMode)}>{[['quantity', l('إدخال الكمية', 'Quantity entry')], ['continuous', l('عد مستمر · +1', 'Continuous count · +1')], ['individual', l('أصل فردي', 'Individual asset')], ['search', l('بحث فقط', 'Search only')]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>

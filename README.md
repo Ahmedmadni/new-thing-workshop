@@ -1,29 +1,27 @@
-# Welcome to your Lovable project
+# JARD | جرد
 
-This project was built with [Lovable](https://lovable.dev).
+تطبيق عربي/إنجليزي للجرد الميداني والمطابقة المحاسبية المحلية، بواجهتين مستقلتين وتخزين داخل المتصفح.
 
-## Build with Lovable
-
-Open your project in the [Lovable editor](https://lovable.dev) and keep building.
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: connect the project to GitHub and every change made in Lovable is committed straight to your repository.
-- **Full ownership**: this code is yours. Push to your repository and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+## التشغيل
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+bun install
+bun run dev
+bun run test
+bun run lint
 ```
 
-## Built with
+يعتمد المشروع على TanStack Start وReact وTypeScript وDexie وTailwind. لا تحتاج العمليات الأساسية إلى حساب أو خدمة سحابية. التخزين المحلي ليس نسخة احتياطية خارج الجهاز؛ مسح بيانات المتصفح يفقد البيانات. استمرار العمل بعد انقطاع الشبكة في تبويب محمّل لا يعني أن تشغيل التطبيق من الصفر دون شبكة مدعوم؛ تثبيت التطبيق والتخزين المؤقت الكامل لم ينفذا بعد.
 
-- TanStack Start
-- TypeScript
-- React
-- Tailwind CSS
+## مساحتا العمل
+
+- **الجرد الميداني:** الشركات والمواقع، دليل تعريفي دون أرصدة أو تكاليف، استيراد Excel/CSV، جلسات العد وإعادة الجرد، قفل التسليم، تصدير XLSX/CSV/JSON وحزم JARD.
+- **المطابقة المحاسبية:** خزنة بكلمة مرور، استيراد الجرد والأرصدة، مراجعة المطابقات، حساب الفروقات، الاعتماد والأرشفة وتقرير Excel متعدد الأوراق.
+
+كلمة مرور الخزنة لا يمكن استعادتها. مغادرة صفحة المطابقة تقفل المفتاح. الخزنة لا تحمي من إضافات المتصفح الخبيثة أو اختراق الجهاز أو الكود أثناء فتحها. بيانات الإصدار الأول ونسخته الاحتياطية تبقيان محليًا خارج التخزين الميداني وليستا مشفرتين تلقائيًا.
+
+## التوثيق والحالة
+
+راجع [حالة التنفيذ](docs/IMPLEMENTATION_STATUS.md)، و[الجرد الميداني](docs/FIELD_INVENTORY_WORKFLOW.md)، و[المطابقة](docs/ACCOUNTING_RECONCILIATION.md)، و[الاختبارات](docs/TESTING_PLAN.md).
+
+المرحلة الثانية ليست مكتملة بكامل تحسيناتها: معاملات التحويل والتسويات الموثقة والأصول المفقودة المؤكدة وأدوات الجداول المتقدمة والتثبيت دون شبكة ما زالت مطلوبة. لم تختبر الكاميرا على جهاز فعلي.

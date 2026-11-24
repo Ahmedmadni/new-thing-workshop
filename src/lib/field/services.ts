@@ -64,6 +64,19 @@ export function lookupItems(session: FieldSession, query: string) {
   const q = query.trim().toLocaleLowerCase();
   return session.catalog.filter(i => [i.name, i.nameEn, i.code, i.assetNumber, i.serial, i.category, ...i.barcodes].some(v => v.toLocaleLowerCase().includes(q)));
 }
+export async function linkFieldBarcode(sessionId: string, itemId: string, barcode: string) {
+  return fieldDb.transaction('rw', fieldDb.sessions, fieldDb.auditLog, async () => {
+    const session = await fieldDb.sessions.get(sessionId);
+    if (!session || !['draft', 'active'].includes(session.status)) throw new Error('الجلسة مقفلة أو متوقفة / Session locked or paused');
+    const item = session.catalog.find(i => i.id === itemId);
+    const value = barcode.trim();
+    if (!item || !value) throw new Error('سجل أو باركود غير صالح / Invalid item or barcode');
+    const copy = { ...item, barcodes: [...new Set([...item.barcodes, value])] };
+    await fieldDb.sessions.update(sessionId, { catalog: session.catalog.map(i => i.id === itemId ? copy : i) });
+    await fieldLog(sessionId, 'barcode-linked', `${itemId}: ${value}`);
+    return copy;
+  });
+}
 export function fieldMetrics(sessions: FieldSession[], counts: FieldCount[]) {
   const effective = activeCounts(counts);
   return { open: sessions.filter(s => ['draft', 'active', 'paused'].includes(s.status)).length,

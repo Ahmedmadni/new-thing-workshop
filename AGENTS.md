@@ -34,3 +34,5 @@ use the editor.
 - Accounting persistence uses a password-derived AES-GCM local vault with an in-memory key; leaving accounting locks it because separate IndexedDB stores alone are not access control.
 - Legacy migration makes a preserved backup and copies only allowlisted descriptive/count data into the new field store; legacy financial data stays outside field storage.
 - Browser-only persistence and cryptography execute after hydration or user interaction; all core workflows remain offline-capable without server functions.
+- Decode CSV text explicitly before spreadsheet parsing, preserving identifier text; binary workbook parsing otherwise corrupts UTF-8 Arabic.
+- All field-session mutations, including barcode linking, pass through transactional field services that enforce status locks and append audit records.

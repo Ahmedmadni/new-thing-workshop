@@ -1,40 +1,580 @@
-import { useState } from 'react';
-import { Check, Download, RefreshCw, Archive } from 'lucide-react';
-import type { AccountingSession } from '@/lib/accounting/model';
-import { accountingRows, accountingMetrics, balances, fieldRows, suggestMatches, parseBalances, importField, reviewMatch, mergeCounts, datesDiffer, approveAccounting, matchLabels } from '@/lib/accounting/engine';
-import { exportAccounting } from '@/lib/accounting/reports';
-import { readFieldPackage, fieldResultFields, fieldBundleFromRows } from '@/lib/accounting/field-import';
-import { bookFields, template } from '@/lib/field/spreadsheet';
-import { usePrefs } from '@/lib/prefs';
-import { Button } from './ui/button';
-import { SpreadsheetImport } from './SpreadsheetImport';
-export function AccountingWorkspace({ session, onSave }: { session: AccountingSession; onSave: (next: AccountingSession) => Promise<void> }) {
-  const { lang } = usePrefs(); const l = (ar: string, en: string) => lang === 'ar' ? ar : en;
-  const [tab, setTab] = useState('sources'); const [error, setError] = useState(''); const [fieldId, setFieldId] = useState(''); const [bookId, setBookId] = useState(''); const [reason, setReason] = useState('');
-  const [filter, setFilter] = useState(''); const [q, setQ] = useState(''); const [busy, setBusy] = useState(false);
-  const [sourceName, setSourceName] = useState(''); const [sourceId, setSourceId] = useState(''); const [sourceDate, setSourceDate] = useState(session.cutoff);
-  const metrics = accountingMetrics(session); const rows = accountingRows(session); const books = balances(session); const fields = fieldRows(session);
-  const selected = fields.find(f => f.id === fieldId); const book = books.find(b => b.id === bookId); const locked = session.status !== 'review';
-  const act = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); } };
-  const save = async (next: AccountingSession) => { if (locked) throw new Error(l('العملية مقفلة', 'Session locked')); await onSave(next); };
-  const review = async (action: 'confirm' | 'reject' | 'discovered') => { await save(reviewMatch(session, fieldId, bookId, reason, action)); setReason(''); setFieldId(''); };
-  return <section className="grid gap-5">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">{session.name}</h2><p className="label-xs num mt-1">{session.companyName} · {session.cutoff} · {session.status}</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => exportAccounting(session, lang)} disabled={!session.matches.length}><Download />{l('تصدير التقرير', 'Export report')}</Button>{!locked && <Button disabled={busy} onClick={() => void act(async () => { const note = window.prompt(l('ملاحظات الاعتماد ومراجعة غير المجرد', 'Approval notes and uncounted review')); if (note) await save(approveAccounting(session, note)); })}><Check />{l('اعتماد نهائي', 'Final approval')}</Button>}{session.status === 'approved' && <Button variant="outline" onClick={() => void act(() => onSave({ ...session, status: 'archived', reviews: [...session.reviews, { at: Date.now(), action: 'archived', fieldId: '', bookId: '', reason: 'Archive' }] }))}><Archive />{l('أرشفة', 'Archive')}</Button>}</div></div>
-    <div className="grid grid-cols-2 gap-4 border-y py-4 lg:grid-cols-4">{[[l('سجلات دفترية', 'Book records'), metrics.book], [l('سجلات فعلية', 'Field records'), metrics.physical], [l('مطابق', 'Matched'), metrics.matched], [l('عجز', 'Shortage'), metrics.shortage], [l('زيادة', 'Surplus'), metrics.surplus], [l('غير مجرد', 'Not counted'), metrics.uncounted], [l('معلق', 'Pending'), metrics.pending], [l('فروقات غير مقيمة', 'Unvalued differences'), metrics.unvalued]].map(([label, v]) => <div key={label}><p className="label-xs">{label}</p><p className="num mt-1 text-2xl">{v}</p></div>)}</div>
-    {metrics.financial.size > 0 && <div className="flex flex-wrap gap-6 border-b pb-4">{Array.from(metrics.financial, ([currency, values]) => <div key={currency} className="text-sm"><b>{currency}</b><p className="num">{l('قيمة العجز', 'Shortage value')}: {values.shortage.toFixed(2)} · {l('قيمة الزيادة', 'Surplus value')}: {values.surplus.toFixed(2)} · {l('الصافي', 'Net')}: {(values.surplus - values.shortage).toFixed(2)}</p></div>)}</div>}
-    <div role="tablist" className="flex border-b">{[['sources', l('مصادر البيانات', 'Data sources')], ['matches', l('المطابقات والفروقات', 'Matches & discrepancies')], ['log', l('سجل المراجعة', 'Review log')]].map(([value, label]) => <Button role="tab" aria-selected={tab === value} key={value} variant={tab === value ? 'secondary' : 'ghost'} onClick={() => setTab(value)}>{label}</Button>)}</div>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {tab === 'sources' && <div className="grid gap-8 lg:grid-cols-2"><section className="grid content-start gap-4"><h3 className="font-medium">{l('نتائج الجرد الميداني', 'Field inventory results')}</h3><input disabled={locked || busy} aria-label={l('حزمة الجرد', 'Field package')} className="field py-2" type="file" accept=".jard,.json" onChange={e => { const f = e.target.files?.[0]; if (f) void act(async () => { const b = await readFieldPackage(f); await save(importField(session, b)); }); e.target.value = ''; }} />
-      <div className="divide-y">{session.fields.map(b => <div key={`${b.session.id}-${b.session.revision}`} className="py-2 text-sm"><b>{b.session.name}</b><p className="label-xs num">{b.session.id} · v{b.session.revision} · {b.counts.length}</p></div>)}</div>
-      {!locked && <details className="border-y py-3"><summary className="cursor-pointer text-sm">{l('استيراد كشف Excel أو CSV', 'Import XLSX or CSV results')}</summary><div className="mt-4 grid gap-3">{[[l('اسم جلسة المصدر', 'Source session name'), sourceName, setSourceName], [l('معرف جلسة المصدر', 'Source session ID'), sourceId, setSourceId]].map(([label, value, setter]) => typeof label === 'string' && typeof value === 'string' && typeof setter === 'function' ? <label key={label} className="grid gap-1"><span className="label-xs">{label}</span><input className="field" value={value} onChange={e => setter(e.target.value)} /></label> : null)}<label className="grid gap-1"><span className="label-xs">{l('تاريخ الجرد', 'Count date')}</span><input className="field" type="date" value={sourceDate} onChange={e => setSourceDate(e.target.value)} /></label><SpreadsheetImport fields={fieldResultFields} onImport={async imported => { const b = fieldBundleFromRows(imported, session, sourceName, sourceId, sourceDate); await save(importField(session, b)); return l('تم استيراد نتائج الجرد', 'Field results imported'); }} /></div></details>}
-    </section><section className="grid content-start gap-4"><h3 className="font-medium">{l('كشف الأرصدة المحاسبية', 'Accounting book balances')}</h3><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => template('inventory', true)}><Download />{l('قالب المخزون', 'Inventory template')}</Button><Button variant="outline" onClick={() => template('assets', true)}><Download />{l('قالب الأصول', 'Asset template')}</Button></div>
-      {session.snapshots.length > 0 ? <p className="border-y py-3 text-sm">{l('كشف محفوظ غير قابل للتعديل', 'Immutable snapshot saved')} · {books.length} {l('سجل', 'records')}</p> : !locked && <SpreadsheetImport fields={bookFields} onImport={async imported => { const balances = parseBalances(imported); if (new Set(balances.map(b => b.id)).size !== balances.length) throw new Error(l('معرفات دفترية مكررة', 'Duplicate book record IDs')); await save({ ...session, snapshots: [{ id: crypto.randomUUID(), importedAt: Date.now(), rows: balances }], matches: [] }); return l('تم حفظ الأرصدة الأصلية', 'Original balances saved'); }} />}
-    </section></div>}
-    {tab === 'matches' && <><div className="flex flex-wrap gap-2"><Button disabled={locked || busy || !fields.length || !books.length} onClick={() => void act(async () => { const next = suggestMatches(fields, books); const existing = session.matches.filter(m => m.state === 'manual' || (m.approved && m.state === 'unmatched_field')); const reviewedIds = new Set(existing.flatMap(m => m.fieldIds ?? [m.fieldId])); await save({ ...session, matches: [...next.filter(m => !reviewedIds.has(m.fieldId)), ...existing], reviews: [...session.reviews, { at: Date.now(), action: 'initial-match', fieldId: '', bookId: '', reason: 'Identifier priority matching' }] }); })}><RefreshCw />{l('تنفيذ المطابقة الأولية', 'Run initial matching')}</Button><input className="field min-w-40 flex-1" placeholder={l('بحث', 'Search')} value={q} onChange={e => setQ(e.target.value)} /><select className="field max-w-44" value={filter} onChange={e => setFilter(e.target.value)}><option value="">{l('كل الحالات', 'All states')}</option>{['matched', 'shortage', 'surplus', 'pending', 'not_counted', 'discovered'].map(s => <option key={s} value={s}>{matchLabels[s]?.[lang === 'ar' ? 0 : 1]}</option>)}</select></div>
-      {datesDiffer(session) && <label className="flex items-start gap-2 border-s-2 border-warning ps-3 text-sm"><input className="mt-1" type="checkbox" disabled={locked} checked={session.movementsReviewed} onChange={e => void act(() => save({ ...session, movementsReviewed: e.target.checked, reviews: [...session.reviews, { at: Date.now(), action: 'movement-review', fieldId: '', bookId: '', reason: e.target.checked ? 'Intervening movements reviewed' : 'Movement review revoked' }] }))} />{l('تاريخ الرصيد يختلف عن تاريخ العد — أؤكد مراجعة الحركات قبل الاعتماد.', 'Balance and count dates differ — I confirm intervening movements were reviewed.')}</label>}
-      <div className="overflow-x-auto border-y"><table className="w-full text-sm"><thead className="bg-muted"><tr>{[l('البيان', 'Description'), l('فعلي', 'Physical'), l('دفتري', 'Book'), l('فرق', 'Difference'), l('قيمة الفرق', 'Difference value'), l('الحالة', 'Status'), l('المطابقة', 'Matching')].map(h => <th key={h} className="p-3 text-start whitespace-nowrap">{h}</th>)}</tr></thead><tbody>{rows.filter(r => (!filter || r.state === filter) && (r.field?.item.name || r.book?.name || '').toLowerCase().includes(q.toLowerCase())).map((r, i) => <tr key={`${r.match.fieldId}-${r.match.bookId}-${i}`} className="border-t"><td className="p-3"><Button variant="link" className="h-auto whitespace-normal p-0 text-start" disabled={!r.field || locked} onClick={() => { setFieldId(r.match.fieldId); setBookId(r.match.bookId); setReason(''); }}>{r.field?.item.name || r.book?.name}</Button></td>{[r.field?.qty ?? '—', r.book?.bookQty ?? '—', r.diff ?? '—', r.value === null ? l('غير متاحة', 'Unavailable') : r.value.toFixed(2), matchLabels[r.state]?.[lang === 'ar' ? 0 : 1] ?? r.state, matchLabels[r.match.state]?.[lang === 'ar' ? 0 : 1] ?? r.match.state].map((v, j) => <td key={j} className={`p-3 whitespace-nowrap ${r.state === 'shortage' ? 'text-destructive' : r.state === 'surplus' ? 'text-warning' : ''}`}>{v}</td>)}</tr>)}</tbody></table>{!rows.length && <p className="p-6 text-muted-foreground">{l('لا توجد نتائج مطابقة', 'No matching results')}</p>}</div>
-      {selected && <section className="grid gap-4 border-y py-5"><h3 className="font-medium">{l('مراجعة المطابقة اليدوية', 'Manual matching review')}</h3><div className="grid gap-4 sm:grid-cols-2"><div><span className="label-xs">{l('الجرد الميداني', 'Field record')}</span><p>{selected.item.name}</p><p className="num text-sm">{selected.item.code} · {selected.qty} {selected.unit}</p><p className="text-sm">{selected.locationId} · {selected.item.serial} · {selected.custodian}</p></div><div><span className="label-xs">{l('النظام المحاسبي', 'Book record')}</span><select aria-label={l('اختيار السجل الدفتري', 'Select book record')} className="field" value={bookId} onChange={e => setBookId(e.target.value)}><option value="">—</option>{books.map(b => <option key={b.id} value={b.id}>{b.code || b.assetNumber} · {b.name}</option>)}</select>{book && <><p className="num text-sm">{book.bookQty} {book.unit} · {book.unitCost ?? l('التكلفة غير متاحة', 'Cost unavailable')}</p><p className="text-sm">{book.location} · {book.serial} · {book.custodian}</p></>}</div></div><label className="grid gap-1"><span className="label-xs">{l('سبب المراجعة', 'Review reason')} *</span><input className="field" value={reason} onChange={e => setReason(e.target.value)} /></label><div className="flex flex-wrap gap-2"><Button disabled={!reason.trim() || busy} onClick={() => void act(() => review('confirm'))}>{l('تأكيد المطابقة', 'Confirm match')}</Button><Button variant="outline" disabled={!reason.trim() || busy} onClick={() => void act(() => review('reject'))}>{l('رفض أو إلغاء المطابقة', 'Reject / undo match')}</Button><Button variant="outline" disabled={!reason.trim() || busy} onClick={() => void act(() => review('discovered'))}>{l('اعتماد سجل مكتشف', 'Confirm discovered record')}</Button>{session.matches.filter(m => m.bookId === bookId).length > 1 && <Button variant="outline" disabled={!reason.trim() || busy} onClick={() => void act(async () => { await save(mergeCounts(session, bookId, reason)); setFieldId(''); })}>{l('تأكيد عدم التداخل وتجميع العد', 'Confirm no overlap & consolidate')}</Button>}<Button variant="ghost" onClick={() => setFieldId('')}>{l('إغلاق', 'Close')}</Button></div></section>}
-    </>}
-    {tab === 'log' && <div className="divide-y">{session.reviews.map((r, i) => <div className="py-3 text-sm" key={`${r.at}-${i}`}><b>{r.action}</b><p>{r.reason}</p><p className="label-xs num">{new Date(r.at).toLocaleString('en-GB')}</p></div>)}{!session.reviews.length && <p className="text-muted-foreground">{l('لا توجد مراجعات', 'No reviews')}</p>}</div>}
-  </section>;
+import { useState } from "react";
+import { Check, Download, RefreshCw, Archive } from "lucide-react";
+import type { AccountingSession } from "@/lib/accounting/model";
+import {
+  accountingRows,
+  accountingMetrics,
+  balances,
+  fieldRows,
+  suggestMatches,
+  parseBalances,
+  importField,
+  reviewMatch,
+  mergeCounts,
+  datesDiffer,
+  approveAccounting,
+  matchLabels,
+} from "@/lib/accounting/engine";
+import { exportAccounting } from "@/lib/accounting/reports";
+import {
+  readFieldPackage,
+  fieldResultFields,
+  fieldBundleFromRows,
+} from "@/lib/accounting/field-import";
+import { bookFields, template } from "@/lib/field/spreadsheet";
+import { usePrefs } from "@/lib/prefs";
+import { Button } from "./ui/button";
+import { SpreadsheetImport } from "./SpreadsheetImport";
+export function AccountingWorkspace({
+  session,
+  onSave,
+}: {
+  session: AccountingSession;
+  onSave: (next: AccountingSession) => Promise<void>;
+}) {
+  const { lang } = usePrefs();
+  const l = (ar: string, en: string) => (lang === "ar" ? ar : en);
+  const [tab, setTab] = useState("sources");
+  const [error, setError] = useState("");
+  const [fieldId, setFieldId] = useState("");
+  const [bookId, setBookId] = useState("");
+  const [reason, setReason] = useState("");
+  const [filter, setFilter] = useState("");
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sourceName, setSourceName] = useState("");
+  const [sourceId, setSourceId] = useState("");
+  const [sourceDate, setSourceDate] = useState(session.cutoff);
+  const metrics = accountingMetrics(session);
+  const rows = accountingRows(session);
+  const books = balances(session);
+  const fields = fieldRows(session);
+  const selected = fields.find((f) => f.id === fieldId);
+  const book = books.find((b) => b.id === bookId);
+  const locked = session.status !== "review";
+  const act = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async (next: AccountingSession) => {
+    if (locked) throw new Error(l("العملية مقفلة", "Session locked"));
+    await onSave(next);
+  };
+  const review = async (action: "confirm" | "reject" | "discovered") => {
+    await save(reviewMatch(session, fieldId, bookId, reason, action));
+    setReason("");
+    setFieldId("");
+  };
+  return (
+    <section className="grid gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold">{session.name}</h2>
+          <p className="label-xs num mt-1">
+            {session.companyName} · {session.cutoff} · {session.status}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => exportAccounting(session, lang)}
+            disabled={!session.matches.length}
+          >
+            <Download />
+            {l("تصدير التقرير", "Export report")}
+          </Button>
+          {!locked && (
+            <Button
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  const note = window.prompt(
+                    l("ملاحظات الاعتماد ومراجعة غير المجرد", "Approval notes and uncounted review"),
+                  );
+                  if (note) await save(approveAccounting(session, note));
+                })
+              }
+            >
+              <Check />
+              {l("اعتماد نهائي", "Final approval")}
+            </Button>
+          )}
+          {session.status === "approved" && (
+            <Button
+              variant="outline"
+              onClick={() =>
+                void act(() =>
+                  onSave({
+                    ...session,
+                    status: "archived",
+                    reviews: [
+                      ...session.reviews,
+                      {
+                        at: Date.now(),
+                        action: "archived",
+                        fieldId: "",
+                        bookId: "",
+                        reason: "Archive",
+                      },
+                    ],
+                  }),
+                )
+              }
+            >
+              <Archive />
+              {l("أرشفة", "Archive")}
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-4 border-y py-4 lg:grid-cols-4">
+        {[
+          [l("سجلات دفترية", "Book records"), metrics.book],
+          [l("سجلات فعلية", "Field records"), metrics.physical],
+          [l("مطابق", "Matched"), metrics.matched],
+          [l("عجز", "Shortage"), metrics.shortage],
+          [l("زيادة", "Surplus"), metrics.surplus],
+          [l("غير مجرد", "Not counted"), metrics.uncounted],
+          [l("معلق", "Pending"), metrics.pending],
+          [l("فروقات غير مقيمة", "Unvalued differences"), metrics.unvalued],
+        ].map(([label, v]) => (
+          <div key={label}>
+            <p className="label-xs">{label}</p>
+            <p className="num mt-1 text-2xl">{v}</p>
+          </div>
+        ))}
+      </div>
+      {metrics.financial.size > 0 && (
+        <div className="flex flex-wrap gap-6 border-b pb-4">
+          {Array.from(metrics.financial, ([currency, values]) => (
+            <div key={currency} className="text-sm">
+              <b>{currency}</b>
+              <p className="num">
+                {l("قيمة العجز", "Shortage value")}: {values.shortage.toFixed(2)} ·{" "}
+                {l("قيمة الزيادة", "Surplus value")}: {values.surplus.toFixed(2)} ·{" "}
+                {l("الصافي", "Net")}: {(values.surplus - values.shortage).toFixed(2)}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+      <div role="tablist" className="flex flex-wrap border-b">
+        {(
+          [
+            ["sources", l("مصادر البيانات", "Data sources")],
+            ["matches", l("المطابقات والفروقات", "Matches & discrepancies")],
+            ["log", l("سجل المراجعة", "Review log")],
+          ] as const
+        ).map(([value, label]) => (
+          <Button
+            role="tab"
+            aria-selected={tab === value}
+            key={value}
+            variant={tab === value ? "secondary" : "ghost"}
+            onClick={() => setTab(value)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {tab === "sources" && (
+        <div className="grid gap-8 lg:grid-cols-2">
+          <section className="grid content-start gap-4">
+            <h3 className="font-medium">{l("نتائج الجرد الميداني", "Field inventory results")}</h3>
+            <input
+              disabled={locked || busy}
+              aria-label={l("حزمة الجرد", "Field package")}
+              className="field py-2"
+              type="file"
+              accept=".jard,.json"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f)
+                  void act(async () => {
+                    const b = await readFieldPackage(f);
+                    await save(importField(session, b));
+                  });
+                e.target.value = "";
+              }}
+            />
+            <div className="divide-y">
+              {session.fields.map((b) => (
+                <div key={`${b.session.id}-${b.session.revision}`} className="py-2 text-sm">
+                  <b>{b.session.name}</b>
+                  <p className="label-xs num">
+                    {b.session.id} · v{b.session.revision} · {b.counts.length}
+                  </p>
+                </div>
+              ))}
+            </div>
+            {!locked && (
+              <details className="border-y py-3">
+                <summary className="cursor-pointer text-sm">
+                  {l("استيراد كشف Excel أو CSV", "Import XLSX or CSV results")}
+                </summary>
+                <div className="mt-4 grid gap-3">
+                  <label className="grid gap-1">
+                    <span className="label-xs">{l("اسم جلسة المصدر", "Source session name")}</span>
+                    <input
+                      className="field"
+                      value={sourceName}
+                      onChange={(e) => setSourceName(e.target.value)}
+                    />
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="label-xs">{l("معرف جلسة المصدر", "Source session ID")}</span>
+                    <input
+                      className="field"
+                      value={sourceId}
+                      onChange={(e) => setSourceId(e.target.value)}
+                    />
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="label-xs">{l("تاريخ الجرد", "Count date")}</span>
+                    <input
+                      className="field"
+                      type="date"
+                      value={sourceDate}
+                      onChange={(e) => setSourceDate(e.target.value)}
+                    />
+                  </label>
+                  <SpreadsheetImport
+                    fields={fieldResultFields}
+                    onImport={async (imported) => {
+                      const b = fieldBundleFromRows(
+                        imported,
+                        session,
+                        sourceName,
+                        sourceId,
+                        sourceDate,
+                      );
+                      await save(importField(session, b));
+                      return l("تم استيراد نتائج الجرد", "Field results imported");
+                    }}
+                  />
+                </div>
+              </details>
+            )}
+          </section>
+          <section className="grid content-start gap-4">
+            <h3 className="font-medium">
+              {l("كشف الأرصدة المحاسبية", "Accounting book balances")}
+            </h3>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => template("inventory", true)}>
+                <Download />
+                {l("قالب المخزون", "Inventory template")}
+              </Button>
+              <Button variant="outline" onClick={() => template("assets", true)}>
+                <Download />
+                {l("قالب الأصول", "Asset template")}
+              </Button>
+            </div>
+            {session.snapshots.length > 0 ? (
+              <p className="border-y py-3 text-sm">
+                {l("كشف محفوظ غير قابل للتعديل", "Immutable snapshot saved")} · {books.length}{" "}
+                {l("سجل", "records")}
+              </p>
+            ) : (
+              !locked && (
+                <SpreadsheetImport
+                  fields={bookFields}
+                  onImport={async (imported) => {
+                    const balances = parseBalances(imported);
+                    if (new Set(balances.map((b) => b.id)).size !== balances.length)
+                      throw new Error(l("معرفات دفترية مكررة", "Duplicate book record IDs"));
+                    await save({
+                      ...session,
+                      snapshots: [
+                        { id: crypto.randomUUID(), importedAt: Date.now(), rows: balances },
+                      ],
+                      matches: [],
+                    });
+                    return l("تم حفظ الأرصدة الأصلية", "Original balances saved");
+                  }}
+                />
+              )
+            )}
+          </section>
+        </div>
+      )}
+      {tab === "matches" && (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={locked || busy || !fields.length || !books.length}
+              onClick={() =>
+                void act(async () => {
+                  const next = suggestMatches(fields, books);
+                  const existing = session.matches.filter(
+                    (m) => m.state === "manual" || (m.approved && m.state === "unmatched_field"),
+                  );
+                  const reviewedIds = new Set(existing.flatMap((m) => m.fieldIds ?? [m.fieldId]));
+                  await save({
+                    ...session,
+                    matches: [...next.filter((m) => !reviewedIds.has(m.fieldId)), ...existing],
+                    reviews: [
+                      ...session.reviews,
+                      {
+                        at: Date.now(),
+                        action: "initial-match",
+                        fieldId: "",
+                        bookId: "",
+                        reason: "Identifier priority matching",
+                      },
+                    ],
+                  });
+                })
+              }
+            >
+              <RefreshCw />
+              {l("تنفيذ المطابقة الأولية", "Run initial matching")}
+            </Button>
+            <input
+              className="field min-w-40 flex-1"
+              placeholder={l("بحث", "Search")}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            <select
+              className="field max-w-44"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">{l("كل الحالات", "All states")}</option>
+              {["matched", "shortage", "surplus", "pending", "not_counted", "discovered"].map(
+                (s) => (
+                  <option key={s} value={s}>
+                    {matchLabels[s]?.[lang === "ar" ? 0 : 1]}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
+          {datesDiffer(session) && (
+            <label className="flex items-start gap-2 border-s-2 border-warning ps-3 text-sm">
+              <input
+                className="mt-1"
+                type="checkbox"
+                disabled={locked}
+                checked={session.movementsReviewed}
+                onChange={(e) =>
+                  void act(() =>
+                    save({
+                      ...session,
+                      movementsReviewed: e.target.checked,
+                      reviews: [
+                        ...session.reviews,
+                        {
+                          at: Date.now(),
+                          action: "movement-review",
+                          fieldId: "",
+                          bookId: "",
+                          reason: e.target.checked
+                            ? "Intervening movements reviewed"
+                            : "Movement review revoked",
+                        },
+                      ],
+                    }),
+                  )
+                }
+              />
+              {l(
+                "تاريخ الرصيد يختلف عن تاريخ العد — أؤكد مراجعة الحركات قبل الاعتماد.",
+                "Balance and count dates differ — I confirm intervening movements were reviewed.",
+              )}
+            </label>
+          )}
+          <div className="overflow-x-auto border-y">
+            <table className="w-full text-sm">
+              <thead className="bg-muted">
+                <tr>
+                  {[
+                    l("البيان", "Description"),
+                    l("فعلي", "Physical"),
+                    l("دفتري", "Book"),
+                    l("فرق", "Difference"),
+                    l("قيمة الفرق", "Difference value"),
+                    l("الحالة", "Status"),
+                    l("المطابقة", "Matching"),
+                  ].map((h) => (
+                    <th key={h} className="p-3 text-start whitespace-nowrap">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows
+                  .filter(
+                    (r) =>
+                      (!filter || r.state === filter) &&
+                      (r.field?.item.name || r.book?.name || "")
+                        .toLowerCase()
+                        .includes(q.toLowerCase()),
+                  )
+                  .map((r, i) => (
+                    <tr key={`${r.match.fieldId}-${r.match.bookId}-${i}`} className="border-t">
+                      <td className="p-3">
+                        <Button
+                          variant="link"
+                          className="h-auto whitespace-normal p-0 text-start"
+                          disabled={!r.field || locked}
+                          onClick={() => {
+                            setFieldId(r.match.fieldId);
+                            setBookId(r.match.bookId);
+                            setReason("");
+                          }}
+                        >
+                          {r.field?.item.name || r.book?.name}
+                        </Button>
+                      </td>
+                      {[
+                        r.field?.qty ?? "—",
+                        r.book?.bookQty ?? "—",
+                        r.diff ?? "—",
+                        r.value === null ? l("غير متاحة", "Unavailable") : r.value.toFixed(2),
+                        matchLabels[r.state]?.[lang === "ar" ? 0 : 1] ?? r.state,
+                        matchLabels[r.match.state]?.[lang === "ar" ? 0 : 1] ?? r.match.state,
+                      ].map((v, j) => (
+                        <td
+                          key={j}
+                          className={`p-3 whitespace-nowrap ${r.state === "shortage" ? "text-destructive" : r.state === "surplus" ? "text-warning" : ""}`}
+                        >
+                          {v}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+            {!rows.length && (
+              <p className="p-6 text-muted-foreground">
+                {l("لا توجد نتائج مطابقة", "No matching results")}
+              </p>
+            )}
+          </div>
+          {selected && (
+            <section className="grid gap-4 border-y py-5">
+              <h3 className="font-medium">
+                {l("مراجعة المطابقة اليدوية", "Manual matching review")}
+              </h3>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <span className="label-xs">{l("الجرد الميداني", "Field record")}</span>
+                  <p>{selected.item.name}</p>
+                  <p className="num text-sm">
+                    {selected.item.code} · {selected.qty} {selected.unit}
+                  </p>
+                  <p className="text-sm">
+                    {selected.locationId} · {selected.item.serial} · {selected.custodian}
+                  </p>
+                </div>
+                <div>
+                  <span className="label-xs">{l("النظام المحاسبي", "Book record")}</span>
+                  <select
+                    aria-label={l("اختيار السجل الدفتري", "Select book record")}
+                    className="field"
+                    value={bookId}
+                    onChange={(e) => setBookId(e.target.value)}
+                  >
+                    <option value="">—</option>
+                    {books.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code || b.assetNumber} · {b.name}
+                      </option>
+                    ))}
+                  </select>
+                  {book && (
+                    <>
+                      <p className="num text-sm">
+                        {book.bookQty} {book.unit} ·{" "}
+                        {book.unitCost ?? l("التكلفة غير متاحة", "Cost unavailable")}
+                      </p>
+                      <p className="text-sm">
+                        {book.location} · {book.serial} · {book.custodian}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+              <label className="grid gap-1">
+                <span className="label-xs">{l("سبب المراجعة", "Review reason")} *</span>
+                <input
+                  className="field"
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  disabled={!reason.trim() || busy}
+                  onClick={() => void act(() => review("confirm"))}
+                >
+                  {l("تأكيد المطابقة", "Confirm match")}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={!reason.trim() || busy}
+                  onClick={() => void act(() => review("reject"))}
+                >
+                  {l("رفض أو إلغاء المطابقة", "Reject / undo match")}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={!reason.trim() || busy}
+                  onClick={() => void act(() => review("discovered"))}
+                >
+                  {l("اعتماد سجل مكتشف", "Confirm discovered record")}
+                </Button>
+                {session.matches.filter((m) => m.bookId === bookId).length > 1 && (
+                  <Button
+                    variant="outline"
+                    disabled={!reason.trim() || busy}
+                    onClick={() =>
+                      void act(async () => {
+                        await save(mergeCounts(session, bookId, reason));
+                        setFieldId("");
+                      })
+                    }
+                  >
+                    {l("تأكيد عدم التداخل وتجميع العد", "Confirm no overlap & consolidate")}
+                  </Button>
+                )}
+                <Button variant="ghost" onClick={() => setFieldId("")}>
+                  {l("إغلاق", "Close")}
+                </Button>
+              </div>
+            </section>
+          )}
+        </>
+      )}
+      {tab === "log" && (
+        <div className="divide-y">
+          {session.reviews.map((r, i) => (
+            <div className="py-3 text-sm" key={`${r.at}-${i}`}>
+              <b>{r.action}</b>
+              <p>{r.reason}</p>
+              <p className="label-xs num">{new Date(r.at).toLocaleString("en-GB")}</p>
+            </div>
+          ))}
+          {!session.reviews.length && (
+            <p className="text-muted-foreground">{l("لا توجد مراجعات", "No reviews")}</p>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }
