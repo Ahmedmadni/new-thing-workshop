@@ -1,13 +1,15 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {Mic,Square,Trash2} from 'lucide-react';
 import {Button} from './ui/button';
 import {usePrefs} from '@/lib/prefs';
 import {audioMime,checkAudio,MAX_AUDIO_BYTES,MAX_AUDIO_PER_COUNT,MAX_AUDIO_SECONDS} from '@/lib/field/audio';
-import type {StoredAudio} from '@/lib/field/model';
+import {decodePhoto} from '@/lib/field/photos';
+import type {FieldAudio,StoredAudio} from '@/lib/field/model';
 export function AudioPlayer({blob,label}:{blob:Blob;label:string}){
  const [url,setUrl]=useState('');useEffect(()=>{const u=URL.createObjectURL(blob);setUrl(u);return()=>URL.revokeObjectURL(u);},[blob]);
  return url?<audio controls preload="none" className="w-full" aria-label={label} src={url}/>:null;
 }
+export function ImportedAudioPlayer({audio,label}:{audio:FieldAudio;label:string}){const blob=useMemo(()=>new Blob([decodePhoto(audio.data).buffer as ArrayBuffer],{type:audio.mime}),[audio.data,audio.mime]);return <AudioPlayer blob={blob} label={label}/>;}
 export function AudioEvidence({audio,onChange,previous,disabled,onBusy}:{audio:Blob[];onChange:(v:Blob[])=>void;previous:StoredAudio[];disabled:boolean;onBusy:(v:boolean)=>void}){
  const {lang}=usePrefs();const l=(ar:string,en:string)=>lang==='ar'?ar:en;
  const [active,setActive]=useState(false),[error,setError]=useState(''),[supported,setSupported]=useState(false);

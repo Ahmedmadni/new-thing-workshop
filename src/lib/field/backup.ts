@@ -53,7 +53,7 @@ export async function captureFieldBackup():Promise<FieldBackup>{
 }
 export async function createFieldBackup(){return packBackup('jard-field-backup',await captureFieldBackup());}
 export async function parseFieldBackup(text:string){return validateFieldBackup(await unpackBackup(text,'jard-field-backup'));}
-export function backupSummary(b:FieldBackup){return {companies:b.companies.length,locations:b.locations.length,catalog:b.catalog.length,sessions:b.sessions.length,counts:b.counts.length,photos:b.photos.length};}
+export function backupSummary(b:FieldBackup){return {companies:b.companies.length,locations:b.locations.length,catalog:b.catalog.length,sessions:b.sessions.length,counts:b.counts.length,photos:b.photos.length,audio:b.audio.length};}
 // Stable comparison is independent of JSON property insertion order.
 function canonical(value:unknown):string{
  if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
