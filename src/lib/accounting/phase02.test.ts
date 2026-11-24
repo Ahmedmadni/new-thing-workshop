@@ -316,6 +316,12 @@ describe("Phase 02 business rules", () => {
     b.session = { ...b.session, id: "other", catalogVersion: "other" };
     expect(() => importField(accounting(), b)).toThrow(/Overlapping/);
   });
+  it("rejects duplicate count IDs even across disjoint sessions", () => {
+    const b = bundle();
+    b.session = { ...b.session, id: "other", catalogVersion: "other", locationIds: ["B"] };
+    b.counts = b.counts.map(c => ({ ...c, sessionId: "other", locationId: "B" }));
+    expect(() => importField(accounting(), b)).toThrow(/Duplicate count ID/);
+  });
   it("imports optional financial values as unavailable", () => {
     expect(parseBalances([{ name: "مضخة", bookQty: 10 }])[0]?.unitCost).toBeNull();
   });
@@ -388,6 +394,7 @@ describe("Phase 02 business rules", () => {
   it("does not approve a rerun match against a manually reserved balance", () => {
     const a = accounting();
     const b = a.fields[0]!;
+    b.counts[0] = { ...count(), item: { ...item(), code: "manual-only", barcodes: [] } };
     b.counts.push({ ...count(2), id: "second" });
     a.matches = [{ fieldId: "count", bookId: "book", state: "manual", reason: "reviewed", approved: true }];
     const next = refreshMatches(a);

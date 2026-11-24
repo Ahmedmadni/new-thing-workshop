@@ -67,10 +67,10 @@ export function importField(session: AccountingSession, bundle: AccountingSessio
   if (bundle.company.id !== session.companyId) throw new Error('الشركة لا تطابق شركة العملية / Company mismatch');
   if (session.fields.some(b => b.session.id === bundle.session.id && b.session.revision === bundle.session.revision)) throw new Error('تم استيراد الجلسة والإصدار بالفعل / Duplicate session/revision');
   if (session.fields.some(b => b.session.id === bundle.session.id || (b.session.catalogVersion === bundle.session.catalogVersion && b.session.catalogVersion))) throw new Error('إصدار بديل أو نطاق متداخل — يلزم استبدال المصدر بعد المراجعة / Overlapping session/version');
-  const importedIds = new Set(session.fields.flatMap(b => b.counts.map(c => c.id)));
-  if (bundle.counts.some(c => importedIds.has(c.id))) throw new Error('معرف عد مكرر بين الجلسات / Duplicate count ID across sessions');
   const overlap = session.fields.some(b => b.session.date === bundle.session.date && (!b.session.locationIds.length || !bundle.session.locationIds.length || b.session.locationIds.some(id => bundle.session.locationIds.includes(id))));
   if (overlap) throw new Error('نطاق الجرد متداخل أو غير محدد؛ لم يتم دمج النتائج / Overlapping or unspecified scope');
+  const importedIds = new Set(session.fields.flatMap(b => b.counts.map(c => c.id)));
+  if (bundle.counts.some(c => importedIds.has(c.id))) throw new Error('معرف عد مكرر بين الجلسات / Duplicate count ID across sessions');
   return { ...session, fields: [...session.fields, bundle], matches: [], movementsReviewed: false };
 }
 export function discrepancy(field: FieldCount | undefined, book: BookBalance | undefined, approved: boolean) {
