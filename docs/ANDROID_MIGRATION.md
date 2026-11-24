@@ -19,8 +19,17 @@
 
 - Android DocumentsUI may append `.json` to a custom backup extension because the underlying MIME is JSON. Verification accepts the original extension or the observed `.json` suffix, while validating the envelope kind and checksum. Native test clicks use visible enabled controls and a touch fallback; the test remains fail-closed on actual missing or corrupt output.
 
+## Print Framework PDF acceptance
+- The PDF phase follows successful restore and verifies the actual Android print-to-PDF pipeline for the field and accounting reports, using the native print spooler and document picker. Independent poppler checks validate PDF signature, page count, landscape layout and extracted report content. This does not establish full visual quality on every printer or device, nor barcode label dimensional accuracy. No physical printer or hardware is required for this CI test.
+
+- Print acceptance diagnosis: the first attempt passed export/restore but did not locate the print spooler Save control. Retry recognizes platform-specific save controls and records accessibility hierarchy, print service state and logcat even on failure. PDF acceptance remains pending.
+
+- Native print diagnostics confirmed Android Print Spooler had rendered two preview pages but was waiting at Select a printer. The acceptance test explicitly chooses Save as PDF on a fresh installation before the save action, then checks the real files.
+
 ## Live field photo capture
 - Evidence editor offers local rear-camera preview and capture via getUserMedia, with file selection fallback. Camera tracks are released on capture, cancellation, backgrounding, disabled editor and unmount; late permission results are discarded. Frame processing shares existing JPEG size/signature checks; microphone and camera are mutually exclusive. Physical device and emulator camera acceptance remain required.
 
 ## Media acceptance
 - CI smoke run requires actual WebView camera frames and MediaRecorder using emulator virtual devices; grants test-only media permissions, captures a JPEG and a clip, verifies their exact count association and persistence after restart/restore, compares package and backup bytes and checks the export index/checksum. This is not a physical-device microphone/camera test. The upgrade workflow leaves media optional for compatibility with the old baseline.
+
+- The first virtual-device media run captured a photo successfully, but audio acquisition failed with NotReadableError. Enable host audio using a local PulseAudio null sink/monitor instead of bypassing the recorder test. Physical microphone acceptance is still required.

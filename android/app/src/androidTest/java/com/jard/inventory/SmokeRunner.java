@@ -86,7 +86,7 @@ public final class SmokeRunner extends Instrumentation {
  private android.view.accessibility.AccessibilityNodeInfo awaitNative(String id,String label)throws Exception{
   long end=SystemClock.elapsedRealtime()+30000;
   while(SystemClock.elapsedRealtime()<end){android.view.accessibility.AccessibilityNodeInfo n=nativeNode(id,true);if(n==null)n=nativeNode(label,false);if(n!=null&&n.isEnabled())return n;SystemClock.sleep(250);}
-  throw new AssertionError("Native document picker control missing: "+label);
+  throw new AssertionError("Native document picker control missing: "+label+" — "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
  }
  private void saveDocument()throws Exception{
   awaitNative("action_menu_save","Save");
@@ -180,6 +180,99 @@ public final class SmokeRunner extends Instrumentation {
   js(w,"window.__jardEvidenceOK=false;(()=>{const req=indexedDB.open('jard-field-v2');req.onsuccess=()=>{const db=req.result;const tx=db.transaction(['sessions','counts','evidence','audio']);const data={};for(const name of ['sessions','counts','evidence','audio']){const q=tx.objectStore(name).getAll();q.onsuccess=()=>data[name]=q.result;}tx.oncomplete=()=>{db.close();const s=data.sessions.find(s=>s.name==='JARD Smoke Audit');const c=data.counts.find(c=>c.sessionId===s?.id&&c.qty===7);const p=data.evidence.filter(p=>p.countId===c?.id),a=data.audio.filter(a=>a.countId===c?.id);window.__jardEvidenceOK=p.length===1&&p[0].blob instanceof Blob&&p[0].blob.size>0&&p[0].blob.type==='image/jpeg'&&a.length===1&&a[0].blob instanceof Blob&&a[0].blob.size>12;};};})()");
   waitFor(w,"window.__jardEvidenceOK===true","Persisted photo and audio tied to exact count");
  }
+ private String windowSummary(android.view.accessibility.AccessibilityNodeInfo n,int depth){
+  if(n==null||depth>7)return "";
+  StringBuilder b=new StringBuilder();
+  if(n.isVisibleToUser())b.append(n.getPackageName()).append(" ").append(n.getViewIdResourceName()).append(" ").append(n.getText()).append(" ").append(n.getContentDescription()).append(" enabled=").append(n.isEnabled()).append("; ");
+  for(int i=0;i<n.getChildCount()&&b.length()<6500;i++)b.append(windowSummary(n.getChild(i),depth+1));
+  return b.toString();
+ }
+ private android.view.accessibility.AccessibilityNodeInfo findPrintSave(android.view.accessibility.AccessibilityNodeInfo root){
+  if(root==null||root.getPackageName()==null||!root.getPackageName().toString().contains("printspooler"))return null;
+  for(String id:new String[]{"print_button","save_button","action_button"}){
+   for(android.view.accessibility.AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id))if(n.isEnabled()&&n.isVisibleToUser())return n;
+  }
+  for(String label:new String[]{"Save","Save PDF","Save to PDF","Print","حفظ","حفظ بتنسيق PDF"}){
+   android.view.accessibility.AccessibilityNodeInfo n=findNative(root,label);
+   if(n!=null&&n.isClickable()&&n.isEnabled())return n;
+  }
+  return null;
+ }
+ private android.view.accessibility.AccessibilityNodeInfo findFilenameEditor(android.view.accessibility.AccessibilityNodeInfo root){
+  if(root==null)return null;
+  String id=String.valueOf(root.getViewIdResourceName()).toLowerCase(java.util.Locale.ROOT);
+  if(root.isVisibleToUser()&&root.isEnabled()&&root.isEditable()&&!id.contains("search")&&!id.contains("folder"))return root;
+  for(int i=0;i<root.getChildCount();i++){
+   android.view.accessibility.AccessibilityNodeInfo found=findFilenameEditor(root.getChild(i));
+   if(found!=null)return found;
+  }
+  return null;
+ }
+ private void savePdf(String filename)throws Exception{
+  long end=SystemClock.elapsedRealtime()+60000;
+  android.view.accessibility.AccessibilityNodeInfo save=null;
+  boolean destinationOpened=false;
+  boolean pdfSelected=false;
+  while(SystemClock.elapsedRealtime()<end){
+   android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+   if(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().contains("printspooler")){
+    // Fresh installations start with "Select a printer". Explicitly select PDF
+    // before looking for a save action; never rely on a remembered destination.
+    android.view.accessibility.AccessibilityNodeInfo choose=findNative(root,"Select a printer");
+    if(!destinationOpened&&choose!=null){
+     java.util.List<android.view.accessibility.AccessibilityNodeInfo> spinners=root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/destination_spinner");
+     nativeClick(spinners.isEmpty()?choose:spinners.get(0));destinationOpened=true;SystemClock.sleep(400);continue;
+    }
+    if(destinationOpened&&!pdfSelected){
+     android.view.accessibility.AccessibilityNodeInfo pdf=findNative(root,"Save as PDF");
+     if(pdf==null)pdf=findNative(root,"Save to PDF");
+     if(pdf!=null){nativeClick(pdf);pdfSelected=true;SystemClock.sleep(400);continue;}
+    }
+    save=findPrintSave(root);if(save!=null&&(!destinationOpened||pdfSelected))break;
+    save=null;
+   }
+   SystemClock.sleep(400);
+  }
+  if(save==null)throw new AssertionError("Print dialog Save control not found: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  nativeClick(save);
+  // DocumentsUI versions differ in title resource ID and may display
+  // "JARD" without the automatically appended .pdf extension.
+  long namingEnd=SystemClock.elapsedRealtime()+45000;
+  boolean named=false;
+  while(SystemClock.elapsedRealtime()<namingEnd){
+   android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+   if(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().endsWith("documentsui")){
+    android.view.accessibility.AccessibilityNodeInfo name=findFilenameEditor(root);
+    if(name!=null){
+     Bundle args=new Bundle();args.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,filename);
+     if(name.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args)){
+      SystemClock.sleep(350);
+      android.view.accessibility.AccessibilityNodeInfo current=findFilenameEditor(getUiAutomation().getRootInActiveWindow());
+      String actual=current==null?"":String.valueOf(current.getText());
+      if(actual.equals(filename)||actual.equals(filename.replaceFirst("[.]pdf$",""))){named=true;break;}
+     }
+    }
+   }
+   SystemClock.sleep(300);
+  }
+  if(!named)throw new AssertionError("PDF filename editor not ready: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  saveDocument();
+ }
+ private void pdfAcceptance(WebView w)throws Exception{
+  enableNativeIds();
+  route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Field audit for PDF");
+  clickPrefix(w,"JARD Smoke Audit");assertCount(w);
+  click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-report-paper')&&"+contains("JARD Smoke Item"),"Field print preview");
+  click(w,"طباعة / حفظ PDF");savePdf("JARD-Smoke-Field.pdf");
+  click(w,"إغلاق");
+  route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault screen for PDF");
+  fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");
+  waitFor(w,contains("JARD Smoke Reconciliation"),"Accounting PDF session");
+  clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);
+  click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-report-paper')&&"+contains("JARD Smoke Item"),"Accounting print preview");
+  click(w,"طباعة / حفظ PDF");savePdf("JARD-Smoke-Accounting.pdf");
+  click(w,"إغلاق");click(w,"قفل");
+ }
  private String contains(String s){return "document.body.innerText.includes("+org.json.JSONObject.quote(s)+")";}
  @Override public void onStart(){
   Bundle result=new Bundle();Activity activity=null;
@@ -189,7 +282,8 @@ public final class SmokeRunner extends Instrumentation {
    waitFor(w,contains("لوحة العمل"),"Offline home did not load");
    waitFor(w,"window.isSecureContext&&!!crypto.subtle&&!!indexedDB&&!!window.JardAndroid","Local secure context and native bridge");
    route(w,"/companies");waitFor(w,"location.hash.includes('companies')&&!!document.querySelector('h1')&&document.querySelector('h1').textContent.includes('الشركات')","Companies route");
-   if("restore".equals(phase)){restoreAcceptance(w);}
+   if("pdf".equals(phase)){pdfAcceptance(w);}
+   else if("restore".equals(phase)){restoreAcceptance(w);}
    else if("files".equals(phase)){fileAcceptance(w);}
    else if("create".equals(phase)){
     click(w,"إضافة شركة");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent==='الاسم العربي')","Company form");
