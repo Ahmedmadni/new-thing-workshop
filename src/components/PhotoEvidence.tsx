@@ -15,27 +15,27 @@ export function PhotoEvidence({ photos, onChange, previous, disabled, onBusy }: 
   const [camera,setCamera]=useState<'off'|'starting'|'ready'>('off');
   const [supported,setSupported]=useState(false);
   const video=useRef<HTMLVideoElement>(null),stream=useRef<MediaStream|null>(null);
-  const generation=useRef(0),working=useRef(false),mounted=useRef(false);
+  const generation=useRef(0),working=useRef(false),capturing=useRef(false),mounted=useRef(false);
   const callbacks=useRef({onChange,onBusy,photos,disabled,previous});
   callbacks.current={onChange,onBusy,photos,disabled,previous};
   const release=()=>{stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;if(video.current)video.current.srcObject=null;};
-  const cancel=()=>{generation.current++;working.current=false;release();if(mounted.current){setCamera('off');setProcessing(false);callbacks.current.onBusy(false);}};
+  const cancel=()=>{generation.current++;working.current=false;capturing.current=false;release();if(mounted.current){setCamera('off');setProcessing(false);callbacks.current.onBusy(false);}};
   useEffect(()=>{
     mounted.current=true;setSupported(!!navigator.mediaDevices?.getUserMedia);
     const background=()=>{if(stream.current||working.current)cancel();};
     const visibility=()=>{if(document.hidden)background();};
     window.addEventListener('jard-background',background);document.addEventListener('visibilitychange',visibility);
-    return()=>{mounted.current=false;generation.current++;working.current=false;release();window.removeEventListener('jard-background',background);document.removeEventListener('visibilitychange',visibility);callbacks.current.onBusy(false);};
+    return()=>{mounted.current=false;generation.current++;working.current=false;capturing.current=false;release();window.removeEventListener('jard-background',background);document.removeEventListener('visibilitychange',visibility);callbacks.current.onBusy(false);};
   },[]);
   useEffect(()=>{if(disabled)cancel();},[disabled]);
-  const full=photos.length+previous.length>=MAX_PHOTOS_PER_COUNT;
+  const full=photos.length>=MAX_PHOTOS_PER_COUNT;
   function begin(){if(working.current||callbacks.current.disabled)return null;working.current=true;callbacks.current.onBusy(true);setError('');return ++generation.current;}
   const current=(ticket:number)=>mounted.current&&ticket===generation.current&&!callbacks.current.disabled;
-  function finish(ticket:number){if(current(ticket)){working.current=false;release();setCamera('off');setProcessing(false);callbacks.current.onBusy(false);}}
-  function append(blobs:Blob[],ticket:number){if(!current(ticket))return;const latest=callbacks.current;if(latest.photos.length+latest.previous.length+blobs.length>MAX_PHOTOS_PER_COUNT)throw Error(l('الحد الأقصى 5 صور لكل عملية عد','Maximum five photos per count'));latest.onChange([...latest.photos,...blobs]);}
+  function finish(ticket:number){if(current(ticket)){working.current=false;capturing.current=false;release();setCamera('off');setProcessing(false);callbacks.current.onBusy(false);}}
+  function append(blobs:Blob[],ticket:number){if(!current(ticket))return;const latest=callbacks.current;if(latest.photos.length+blobs.length>MAX_PHOTOS_PER_COUNT)throw Error(l('الحد الأقصى 5 صور لكل عملية عد','Maximum five photos per count'));latest.onChange([...latest.photos,...blobs]);}
   async function add(files:File[]){
     if(!files.length||full)return;const ticket=begin();if(ticket===null)return;setProcessing(true);
-    try{if(photos.length+previous.length+files.length>MAX_PHOTOS_PER_COUNT)throw Error(l('الحد الأقصى 5 صور لكل عملية عد','Maximum five photos per count'));append(await Promise.all(files.map(preparePhoto)),ticket);}
+    try{if(photos.length+files.length>MAX_PHOTOS_PER_COUNT)throw Error(l('الحد الأقصى 5 صور لكل عملية عد','Maximum five photos per count'));append(await Promise.all(files.map(preparePhoto)),ticket);}
     catch(e){if(current(ticket))setError(String(e));}finally{finish(ticket);}
   }
   async function startCamera(){
@@ -49,8 +49,8 @@ export function PhotoEvidence({ photos, onChange, previous, disabled, onBusy }: 
     }catch{if(current(ticket)){setError(l('تعذر فتح الكاميرا؛ تحقق من الإذن أو اختر صورة محفوظة','Camera unavailable; check permission or choose a saved photo'));finish(ticket);}}
   }
   async function capture(){
-    if(camera!=='ready'||!working.current||!video.current||processing)return;
-    const ticket=generation.current,v=video.current;setProcessing(true);
+    if(camera!=='ready'||!working.current||!video.current||processing||capturing.current)return;
+    capturing.current=true;const ticket=generation.current,v=video.current;setProcessing(true);
     try{const blob=await prepareFrame(v,v.videoWidth,v.videoHeight);append([blob],ticket);}
     catch(e){if(current(ticket))setError(String(e));}finally{finish(ticket);}
   }
@@ -65,7 +65,7 @@ export function PhotoEvidence({ photos, onChange, previous, disabled, onBusy }: 
       <video ref={video} playsInline muted aria-label={l('معاينة كاميرا الأدلة','Evidence camera preview')} className="aspect-video w-full rounded bg-muted object-contain"/>
       <div className="flex flex-wrap gap-2"><Button type="button" disabled={camera!=='ready'||processing} onClick={()=>void capture()}><Camera/>{l('التقاط الدليل','Capture evidence')}</Button><Button type="button" variant="outline" onClick={cancel}><X/>{l('إغلاق الكاميرا','Close camera')}</Button></div>
       {camera==='starting'&&<p role="status" className="text-xs">{l('جارٍ تجهيز الكاميرا…','Preparing camera…')}</p>}
-    </div><p className="label-xs num">{photos.length+previous.length}/{MAX_PHOTOS_PER_COUNT} · {l('تُحفظ الصور مع تسجيل العد','Photos are saved with the count')}</p>
+    </div><p className="label-xs num">{photos.length}/{MAX_PHOTOS_PER_COUNT} · {l('تُحفظ الصور مع تسجيل العد','Photos are saved with the count')}</p>
     <div className="grid grid-cols-3 gap-2">{photos.map((p,i) => <div key={i} className="relative"><BlobPhoto blob={p} label={l('صورة جديدة','New photo')} /><Button type="button" size="icon" variant="secondary" className="absolute end-1 top-1 size-7" disabled={processing||camera!=='off'} aria-label={l('إزالة الصورة','Remove photo')} onClick={() => onChange(photos.filter((_,j) => i !== j))}><X /></Button></div>)}</div></>}
     {processing && <p role="status" className="text-xs">{l('معالجة الصور…','Processing photos…')}</p>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
