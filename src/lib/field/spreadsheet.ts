@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import {isAndroidBuild,saveNativeBlob} from "../native-platform";
 export const catalogFields = [
   "name",
   "nameEn",
@@ -149,8 +150,9 @@ export function addSheet(w: XLSX.WorkBook, name: string, rows: Record<string, un
   XLSX.utils.book_append_sheet(w, ws, name.slice(0, 31));
   w.Workbook = { ...w.Workbook, Views: [{ RTL: true }] };
 }
-export function download(data: BlobPart, name: string, type = "application/octet-stream") {
-  const url = URL.createObjectURL(new Blob([data], { type }));
+export async function download(data: BlobPart, name: string, type = "application/octet-stream") {
+  const blob=new Blob([data],{type});if(isAndroidBuild){await saveNativeBlob(blob,name);return;}
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -165,5 +167,7 @@ export function template(kind: string, accounting = false) {
     XLSX.utils.aoa_to_sheet([fields.map((f) => labels[f]?.[0] ?? f)]),
     kind.slice(0, 31),
   );
-  XLSX.writeFile(w, `jard-${accounting ? "balances" : "catalog"}-${kind}.xlsx`);
+  void downloadWorkbook(w,`jard-${accounting ? "balances" : "catalog"}-${kind}.xlsx`).catch(e=>window.alert(String(e)));
 }
+
+export async function downloadWorkbook(w:XLSX.WorkBook,name:string){await download(XLSX.write(w,{bookType:'xlsx',type:'array'}),name,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');}

@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { addSheet } from '../field/spreadsheet';
+import { addSheet,downloadWorkbook } from '../field/spreadsheet';
 import { accountingRows, accountingMetrics, matchLabels, fieldRows, missingAssetValues, adjustmentProposals } from './engine';
 import type { AccountingSession } from './model';
 export function accountingWorkbook(session: AccountingSession, lang: 'ar' | 'en' = 'ar') {
@@ -26,4 +26,4 @@ export function accountingWorkbook(session: AccountingSession, lang: 'ar' | 'en'
   addSheet(w, 'Field evidence', fieldRows(session).map(f => ({ id: f.id, description: f.item.name, note: f.notes, fieldDescription: f.fieldDescription, audioCount:audioCounts.get(f.id)??0, photoCount:photoCounts.get(f.id)??0 })));
   return w;
 }
-export function exportAccounting(session: AccountingSession, lang: 'ar' | 'en') { XLSX.writeFile(accountingWorkbook(session, lang), `jard-reconciliation-${session.id}.xlsx`); }
+export function exportAccounting(session: AccountingSession, lang: 'ar' | 'en') { void downloadWorkbook(accountingWorkbook(session, lang), `jard-reconciliation-${session.id}.xlsx`).catch(e=>window.alert(String(e))); }

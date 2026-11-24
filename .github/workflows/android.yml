@@ -1,0 +1,49 @@
+name: JARD Android APK
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: bun install --frozen-lockfile
+      - run: bunx --no-install tsc --noEmit
+      - run: bunx --no-install vite build --config vite.android.config.ts --mode android
+      - run: |
+          test -s dist-android/android.html
+          mkdir -p android/app/src/main/assets/web
+          cp -R dist-android/. android/app/src/main/assets/web/
+      - run: gradle -p android :app:assembleDebug
+      - run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK"
+          unzip -l "$APK" | grep 'assets/web/android.html'
+          cp "$APK" JARD-0.15.0-debug.apk
+          sha256sum JARD-0.15.0-debug.apk > JARD-0.15.0-debug.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARD-Android-debug
+          path: |
+            JARD-0.15.0-debug.apk
+            JARD-0.15.0-debug.sha256
+          if-no-files-found: error
