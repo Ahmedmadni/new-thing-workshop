@@ -5,7 +5,11 @@ export interface BookBalance {
   bookQty: number; unitCost: number | null; totalValue: number | null; acquisitionCost: number | null; depreciation: number | null; netValue: number | null;
 }
 export type MatchState = 'exact' | 'suggested' | 'ambiguous' | 'manual' | 'unmatched_field' | 'unmatched_book' | 'duplicate' | 'unit_conflict' | 'location_conflict' | 'pending';
-export interface Match { fieldId: string; bookId: string; state: MatchState; reason: string; approved: boolean; fieldIds?: string[] }
+export interface ComparisonBasis {
+  factor: number; receipts: number; issues: number; fieldUnit: string; bookUnit: string;
+  bookDate: string; countDate: string; reviewer: string; reference: string; at: number;
+}
+export interface Match { fieldId: string; bookId: string; state: MatchState; reason: string; approved: boolean; fieldIds?: string[]; basis?: ComparisonBasis }
 export interface AccountingReview { at: number; action: string; fieldId: string; bookId: string; reason: string }
 export interface BookDisposition { bookId: string; decision: 'missing' | 'deferred'; reason: string; reviewer: string; at: number }
 export interface AccountingSession {

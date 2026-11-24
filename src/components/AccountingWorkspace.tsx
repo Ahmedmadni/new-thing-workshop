@@ -14,7 +14,7 @@ import {
   datesDiffer,
   approveAccounting,
   matchLabels,
-  reviewBookDisposition,missingAssetValues,adjustmentProposals,reviewMovements,
+  reviewBookDisposition,missingAssetValues,adjustmentProposals,reviewMovements,reviewComparisonBasis,
 } from "@/lib/accounting/engine";
 import { exportAccounting } from "@/lib/accounting/reports";
 import { accountingPrintReport } from "@/lib/accounting/print-report";
@@ -38,6 +38,7 @@ export function AccountingWorkspace({
   const { lang } = usePrefs();
   const l = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const [tab, setTab] = useState("sources");
+  const [factor,setFactor]=useState("1");const [receipts,setReceipts]=useState("");const [issues,setIssues]=useState("");const [basisReviewer,setBasisReviewer]=useState("");const [basisReference,setBasisReference]=useState("");
   const [reviewer,setReviewer]=useState("");const [decisionId,setDecisionId]=useState("");const [decisionReason,setDecisionReason]=useState("");const [movementReason,setMovementReason]=useState("");
   const [printOpen,setPrintOpen]=useState(false);
   const [error, setError] = useState("");
@@ -361,7 +362,7 @@ export function AccountingWorkspace({
               onChange={(e) => setFilter(e.target.value)}
             >
               <option value="">{l("كل الحالات", "All states")}</option>
-              {["matched", "shortage", "surplus", "pending", "not_counted", "discovered","asset_absence","missing","deferred"].map(
+              {["matched", "shortage", "surplus", "pending", "not_counted", "discovered","asset_absence","missing","deferred","movement_pending","unit_conflict"].map(
                 (s) => (
                   <option key={s} value={s}>
                     {matchLabels[s]?.[lang === "ar" ? 0 : 1]}
@@ -377,8 +378,10 @@ export function AccountingWorkspace({
                 <tr>
                   {[
                     l("البيان", "Description"),
-                    l("فعلي", "Physical"),
-                    l("دفتري", "Book"),
+                    l("فعلي أصلي", "Original physical"),
+                    l("فعلي محول", "Converted physical"),
+                    l("دفتري أصلي", "Original book"),
+                    l("دفتري معدل", "Adjusted book"),
                     l("فرق", "Difference"),
                     l("قيمة الفرق", "Difference value"),
                     l("الحالة", "Status"),
@@ -409,7 +412,7 @@ export function AccountingWorkspace({
                           onClick={() => {
                             setFieldId(r.match.fieldId);
                             setBookId(r.match.bookId);
-                            setReason("");
+                            setReason("");const basis=r.match.basis;setFactor(String(basis?.factor??1));setReceipts(basis?String(basis.receipts):"");setIssues(basis?String(basis.issues):"");setBasisReviewer(basis?.reviewer??"");setBasisReference(basis?.reference??"");
                           }}
                         >
                           {r.field?.item.name || r.book?.name}
@@ -417,7 +420,9 @@ export function AccountingWorkspace({
                       </td>
                       {[
                         r.field?.qty ?? "—",
+                        r.physicalConverted??"—",
                         r.book?.bookQty ?? "—",
+                        r.comparisonBookQty??"—",
                         r.diff ?? "—",
                         r.value === null ? l("غير متاحة", "Unavailable") : r.value.toFixed(2),
                         matchLabels[r.state]?.[lang === "ar" ? 0 : 1] ?? r.state,
@@ -491,6 +496,14 @@ export function AccountingWorkspace({
                   )}
                 </div>
               </div>
+              {!locked&&book?.kind==='inventory'&&session.matches.some(m=>m.fieldId===fieldId&&m.bookId===bookId)&&<details className="border p-3"><summary className="cursor-pointer font-medium">{l('تحويل الوحدات وتسوية حركات الفترة','Unit conversion & movement adjustment')}</summary><div className="mt-3 grid gap-3">
+                <p className="text-sm">{l('تاريخ الرصيد','Book date')}: {book.balanceDate||session.cutoff} · {l('تاريخ العد UTC','Count date UTC')}: {new Date(selected.at).toISOString().slice(0,10)}</p>
+                <p className="text-xs text-muted-foreground">{l('المعامل: عدد الوحدات الدفترية في وحدة فعلية واحدة. سجل إجمالي الوارد والصادر بين التاريخين بالوحدة الدفترية، بترتيب زمني، مع مرجع المستندات. أدخل صفرًا صريحًا عند عدم وجود حركة. لن يتم تغيير المصدر.','Factor: book units per physical unit. Enter chronological receipts and issues between dates in book units, with supporting document references. Enter explicit zero for no movement. Source is unchanged.')}</p>
+                <div className="grid gap-2 sm:grid-cols-3">{[[l('معامل التحويل','Conversion factor'),factor,setFactor],[l('الوارد','Receipts'),receipts,setReceipts],[l('الصادر','Issues'),issues,setIssues]].map(([label,value,setter],i)=><label key={i} className="grid gap-1"><span className="label-xs">{label as string}</span><input className="field num" type="number" min="0" step="any" value={value as string} onChange={e=>(setter as (v:string)=>void)(e.target.value)}/></label>)}</div>
+                <label className="grid gap-1"><span className="label-xs">{l('المراجع','Reviewer')}</span><input className="field" value={basisReviewer} onChange={e=>setBasisReviewer(e.target.value)}/></label>
+                <label className="grid gap-1"><span className="label-xs">{l('مرجع التحويل والحركات وتأكيد عدم التداخل','Conversion/movement reference and scope confirmation')}</span><textarea className="field" value={basisReference} onChange={e=>setBasisReference(e.target.value)}/></label>
+                <Button disabled={busy||![factor,receipts,issues,basisReviewer,basisReference].every(v=>v.trim())} onClick={()=>void act(async()=>{await save(reviewComparisonBasis(session,fieldId,bookId,{factor:Number(factor),receipts:Number(receipts),issues:Number(issues),reviewer:basisReviewer,reference:basisReference}));setFieldId('');})}>{l('اعتماد أساس المقارنة','Confirm comparison basis')}</Button>
+              </div></details>}
               <label className="grid gap-1">
                 <span className="label-xs">{l("سبب المراجعة", "Review reason")} *</span>
                 <input
@@ -547,7 +560,7 @@ export function AccountingWorkspace({
         {!locked&&<label className="grid gap-1"><span className="label-xs">{l('اسم المراجع','Reviewer name')}</span><input className="field" value={reviewer} onChange={e=>setReviewer(e.target.value)}/></label>}
         <div className="divide-y border-y">{rows.filter(r=>['not_counted','asset_absence','missing','deferred'].includes(r.state)).map(r=><div key={r.book?.id} className="flex flex-wrap justify-between gap-2 py-3 text-sm"><div><b>{r.book?.name}</b><p className="label-xs">{r.book?.assetNumber||r.book?.code} · {matchLabels[r.state]?.[lang==='ar'?0:1]}</p><p>{r.match.reason}</p></div>{!locked&&<Button variant="outline" disabled={busy} onClick={()=>{setDecisionId(r.book?.id??'');setDecisionReason('');}}>{l('مراجعة','Review')}</Button>}</div>)}</div>
         {!locked&&decisionId&&<div className="grid gap-2 border p-3"><b>{books.find(b=>b.id===decisionId)?.name}</b><textarea className="field" placeholder={l('سبب القرار ومرجع تحقق اللجنة','Decision reason and verification reference')} value={decisionReason} onChange={e=>setDecisionReason(e.target.value)}/><div className="flex flex-wrap gap-2">{(['missing','deferred','clear'] as const).filter(v=>v!=='missing'||books.some(b=>b.id===decisionId&&b.kind==='asset'&&b.bookQty===1)).map(v=><Button key={v} variant="outline" disabled={busy||!reviewer.trim()||!decisionReason.trim()} onClick={()=>void act(async()=>{if(v==='missing'&&!window.confirm(l('هل تحققت اللجنة من الفقد الفعلي؟','Has the committee verified physical absence?')))return;await save(reviewBookDisposition(session,decisionId,v,decisionReason,reviewer));setDecisionId('');setDecisionReason('');})}>{v==='missing'?l('تأكيد الفقد','Confirm missing'):v==='deferred'?l('تأجيل موثق','Document deferral'):l('إلغاء القرار','Clear decision')}</Button>)}</div></div>}
-        <div className="border-y py-3"><h3 className="font-medium">{l('مراجعة الحركات بين التواريخ','Intervening movement review')}</h3><p className="text-sm">{session.movementsReviewed?l('تم توثيق المراجعة','Review recorded'):l('لم توثق المراجعة','Not documented')}</p><p className="text-xs text-muted-foreground">{l('هذا توثيق للمراجعة وليس تعديلًا آليًا للكميات. إذا أثرت الحركات على الرصيد، لا تعتمد المقارنة قبل توحيد أساس التاريخ.','This documents review; quantities are not adjusted. If movements affect balances, align dates before approval.')}</p>{!locked&&<div className="mt-2 grid gap-2"><textarea className="field" placeholder={l('مرجع الحركات ونتيجة المراجعة','Movement reference and review result')} value={movementReason} onChange={e=>setMovementReason(e.target.value)}/><Button variant="outline" disabled={busy||!reviewer.trim()||!movementReason.trim()} onClick={()=>void act(()=>save(reviewMovements(session,movementReason,reviewer,!session.movementsReviewed)))}>{session.movementsReviewed?l('إلغاء التأكيد','Revoke review'):l('تأكيد أن المقارنة صالحة بعد المراجعة','Confirm comparison valid after review')}</Button></div>}</div>
+        <div className="border-y py-3"><h3 className="font-medium">{l('مراجعة الحركات بين التواريخ','Intervening movement review')}</h3><p className="text-sm">{session.movementsReviewed?l('تم توثيق المراجعة','Review recorded'):l('لم توثق المراجعة','Not documented')}</p><p className="text-xs text-muted-foreground">{l('سجل كميات الحركات لكل مطابقة مخزنية تختلف تواريخها من تبويب المطابقات، ثم وثق مراجعة الفترة هنا.','Record movement quantities for each inventory match with different dates in Matches, then document the overall review here.')}</p>{!locked&&<div className="mt-2 grid gap-2"><textarea className="field" placeholder={l('مرجع الحركات ونتيجة المراجعة','Movement reference and review result')} value={movementReason} onChange={e=>setMovementReason(e.target.value)}/><Button variant="outline" disabled={busy||!reviewer.trim()||!movementReason.trim()} onClick={()=>void act(()=>save(reviewMovements(session,movementReason,reviewer,!session.movementsReviewed)))}>{session.movementsReviewed?l('إلغاء التأكيد','Revoke review'):l('تأكيد أن المقارنة صالحة بعد المراجعة','Confirm comparison valid after review')}</Button></div>}</div>
         <h3 className="font-medium">{l('القيمة الدفترية للأصول المفقودة (مستقلة)','Missing assets net book value (separate)')}</h3><p className="text-sm">{Array.from(missing.totals,([currency,value])=>currency+' '+value.toFixed(2)).join(' · ')||'—'} · {l('دون تقييم','Unvalued')}: {missing.unknown}</p>
         <h3 className="font-medium">{l('التسويات المقترحة — غير مرحلة','Proposed adjustments — not posted')}</h3><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{[l('البيان','Description'),l('الحالة','Status'),l('فرق الكمية','Quantity difference'),l('قيمة المخزون','Inventory value'),l('صافي قيمة الأصل','Asset net book value'),l('العملة','Currency')].map(h=><th className="p-2 text-start" key={h}>{h}</th>)}</tr></thead><tbody>{adjustmentProposals(session).map((v,i)=><tr key={i} className="border-t">{[v.description,matchLabels[v.state]?.[lang==='ar'?0:1],v.quantity,v.inventoryValue,v.assetNetBookValue,v.currency].map((x,j)=><td key={j} className="p-2">{x??'—'}</td>)}</tr>)}</tbody></table></div>
       </section>}
