@@ -90,7 +90,7 @@ const aliases: Record<string, RegExp> = {
   id: /^id$|معرف/i,
   kind: /kind|نوع.*سجل/i,
 };
-function normalizeHeader(s: string) { return s.normalize('NFKC').trim().toLowerCase().replace(/[\\u064b-\\u065f\\u0670\\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/[\\s_-]+/g,''); }
+function normalizeHeader(s: string) { return s.normalize('NFKC').trim().toLowerCase().replace(/\p{M}/gu,'').replace(/[ـ]/g,'').replace(/[أإآٱ]/g,'ا').replace(/[\s_-]+/g,''); }
 export function guessColumns(headers: string[], fields: readonly string[]) {
   const result: Record<number, string> = {};
   const used = new Set<string>();
