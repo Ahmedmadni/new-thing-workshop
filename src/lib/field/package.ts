@@ -1,3 +1,4 @@
+import {serializeAudio,validateAudio,audioExtension,MAX_AUDIO_BYTES,MAX_SESSION_AUDIO_BYTES} from './audio';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { fieldDb, uid } from './db';
@@ -10,13 +11,16 @@ export async function bundleFor(sessionId: string): Promise<FieldBundle> {
   const [counts, locations, auditLog] = await Promise.all([fieldDb.counts.where('sessionId').equals(sessionId).toArray(), fieldDb.locations.where('companyId').equals(session.companyId).toArray(), fieldDb.auditLog.where('sessionId').equals(sessionId).toArray()]);
   const evidence = counts.length ? await fieldDb.evidence.where('countId').anyOf(counts.map(c => c.id)).toArray() : [];
   const photos = await Promise.all(evidence.map(serializePhoto));
-  return { schemaVersion: 2, photos, exportId: uid(), exportedAt: new Date().toISOString(), company: { id: session.companyId, name: company?.nameAr ?? '' }, session, catalog: session.catalog, counts, locations, auditLog };
+  const recordings=counts.length?await fieldDb.audio.where('countId').anyOf(counts.map(c=>c.id)).toArray():[];
+  const audio=await Promise.all(recordings.map(serializeAudio));
+  return { schemaVersion: 2, photos, audio, exportId: uid(), exportedAt: new Date().toISOString(), company: { id: session.companyId, name: company?.nameAr ?? '' }, session, catalog: session.catalog, counts, locations, auditLog };
 }
 export function resultRows(bundle: FieldBundle) {
   return activeCounts(bundle.counts).map(c => ({ recordId: c.id, originalId: c.item.id, kind: c.item.kind, code: c.item.code, assetNumber: c.item.assetNumber,
     barcode: c.item.barcodes.join(' | '), name: c.item.name, category: c.item.category, unit: c.unit,
     physicalQty: c.qty, location: bundle.locations.find(l => l.id === c.locationId)?.name ?? c.locationId,
     condition: c.condition, serial: c.item.serial, notes: c.notes, fieldDescription: c.fieldDescription,
+    audioCount:bundle.audio?.filter(a=>a.countId===c.id).length??0,
     photoCount: bundle.photos?.filter(p => p.countId === c.id).length ?? 0,
     custodian: c.custodian, countedBy: c.by, countedAt: new Date(c.at).toISOString(), discovered: c.discovered, needsReview: c.needsReview }));
 }
@@ -43,10 +47,15 @@ export async function createPackage(bundle: FieldBundle): Promise<Uint8Array<Arr
     files['photos/index.json'] = JSON.stringify(photos.map(({ data: _data, ...p }) => ({ ...p, path: 'photos/' + p.id + '.' + (p.mime === 'image/jpeg' ? 'jpg' : p.mime === 'image/png' ? 'png' : 'webp') })));
     for (const p of photos) files['photos/' + p.id + '.' + (p.mime === 'image/jpeg' ? 'jpg' : p.mime === 'image/png' ? 'png' : 'webp')] = decodePhoto(p.data);
   }
+  const audio=validateAudio(bundle.audio,new Set(bundle.counts.map(c=>c.id)));
+  if(audio.length){
+   files['voice-notes/index.json']=JSON.stringify(audio.map(({data:_data,...a})=>({...a,path:'voice-notes/'+a.id+'.'+audioExtension(a.mime)})));
+   for(const a of audio)files['voice-notes/'+a.id+'.'+audioExtension(a.mime)]=decodePhoto(a.data);
+  }
   for (const [name, data] of Object.entries(files)) { const bytes = typeof data === 'string' ? encoder.encode(data) : data; zip.file(name, bytes); checksums[name] = await hash(bytes); }
   for (const dir of ['attachments', 'photos', 'voice-notes']) zip.folder(dir);
   zip.file('manifest.json', JSON.stringify({ schemaVersion: 2, exportId: bundle.exportId, exportedAt: bundle.exportedAt, company: bundle.company, sessionId: bundle.session.id, revision: bundle.session.revision, checksums }));
-  return new Uint8Array(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+  const output=new Uint8Array(await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));if(output.byteLength>50*1024*1024)throw Error('Package exceeds 50 MB');return output;
 }
 /** Reject arbitrary injected keys rather than persisting imported payloads blindly. */
 export function validateBundle(value: unknown): FieldBundle {
@@ -64,7 +73,8 @@ export function validateBundle(value: unknown): FieldBundle {
   });
   if (new Set(counts.map(c => c.id)).size !== counts.length) throw new Error('Duplicate count IDs');
   const photos = validatePhotos(b.photos, new Set(counts.map(c => c.id)));
-  return { schemaVersion: 2, photos, exportId: String(b.exportId), exportedAt: String(b.exportedAt), company: { id: String(b.company.id), name: String(b.company.name) }, session, catalog, counts,
+  const audio=validateAudio(b.audio,new Set(counts.map(c=>c.id)));
+  return { schemaVersion: 2, photos, audio, exportId: String(b.exportId), exportedAt: String(b.exportedAt), company: { id: String(b.company.id), name: String(b.company.name) }, session, catalog, counts,
     locations: b.locations.map(l => ({ id: String(l.id), companyId: b.company.id, name: String(l.name), type: String(l.type), ...(l.parentId ? {parentId:String(l.parentId)} : {}) })),
     auditLog: b.auditLog.map(l => ({ id: String(l.id), sessionId: s.id, at: Number(l.at), action: String(l.action), detail: String(l.detail ?? '') })) };
 }
@@ -96,7 +106,20 @@ export async function parsePackage(bytes: ArrayBuffer): Promise<FieldBundle> {
       photos.push({ ...p, data: encodePhoto(data) });
     }
   }
-  const bundle = validateBundle({ ...m, photos, session: await read('session.json'), catalog: await read('catalog.json'), counts: await read('counts.json'), locations: await read('locations.json'), auditLog: await read('audit-log.json') });
+  const audio=[];
+  if(zip.file('voice-notes/index.json')||m.checksums['voice-notes/index.json']){
+   const index=zip.file('voice-notes/index.json');if(!index||!m.checksums['voice-notes/index.json'])throw Error('Missing audio index');
+   const data=new Uint8Array(await index.async('uint8array'));if(data.length>2*1024*1024||await hash(data)!==m.checksums['voice-notes/index.json'])throw Error('Checksum mismatch: audio index');
+   const entries=JSON.parse(new TextDecoder().decode(data)) as {id:string;countId:string;mime:import('./model').AudioMime;at:number;path:string}[];
+   if(!Array.isArray(entries))throw Error('Invalid audio index');
+   let total=0;const paths=new Set<string>();
+   for(const a of entries){if(!a||typeof a.path!=='string'||!/^voice-notes\/[a-zA-Z0-9_-]{1,100}\.(webm|ogg|m4a)$/.test(a.path)||a.path!=='voice-notes/'+a.id+'.'+audioExtension(a.mime)||paths.has(a.path))throw Error('Invalid audio path');
+    paths.add(a.path);const file=zip.file(a.path);if(!file||!m.checksums[a.path])throw Error('Missing audio');
+    const bytes=new Uint8Array(await file.async('uint8array'));total+=bytes.length;if(bytes.length>MAX_AUDIO_BYTES||total>MAX_SESSION_AUDIO_BYTES||await hash(bytes)!==m.checksums[a.path])throw Error('Checksum mismatch or audio limit exceeded');
+    audio.push({...a,data:encodePhoto(bytes)});
+   }
+  }
+  const bundle = validateBundle({ ...m, photos, audio, session: await read('session.json'), catalog: await read('catalog.json'), counts: await read('counts.json'), locations: await read('locations.json'), auditLog: await read('audit-log.json') });
   if (bundle.session.id !== m.sessionId || bundle.session.revision !== m.revision) throw new Error('Manifest/session mismatch');
   return bundle;
 }

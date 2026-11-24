@@ -1,3 +1,4 @@
+import {ImportedAudioPlayer} from './AudioEvidence';
 import { useState } from "react";
 import { Check, Download, RefreshCw, Archive } from "lucide-react";
 import type { AccountingSession } from "@/lib/accounting/model";
@@ -461,6 +462,7 @@ export function AccountingWorkspace({
                       </a>
                     ))}
                   </div>
+                  {session.fields.flatMap(b=>b.audio??[]).filter(a=>a.countId===selected.id).map(a=><ImportedAudioPlayer key={a.id} audio={a} label={l('ملاحظة صوتية','Voice note')}/>)}
                   <p className="num text-sm">
                     {selected.item.code} · {selected.qty} {selected.unit}
                   </p>

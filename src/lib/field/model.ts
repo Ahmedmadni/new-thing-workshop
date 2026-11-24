@@ -21,9 +21,12 @@ export interface FieldLog { id: string; sessionId: string; at: number; action: s
 export type PhotoMime = 'image/jpeg' | 'image/png' | 'image/webp';
 export interface FieldPhoto { id: string; countId: string; mime: PhotoMime; at: number; data: string }
 export interface StoredPhoto { id: string; countId: string; blob: Blob; at: number }
+export type AudioMime = 'audio/webm' | 'audio/ogg' | 'audio/mp4';
+export interface FieldAudio { id:string; countId:string; mime:AudioMime; at:number; data:string }
+export interface StoredAudio { id:string; countId:string; blob:Blob; at:number }
 export interface FieldBundle {
   schemaVersion: 2; exportId: string; exportedAt: string; company: { id: string; name: string };
-  session: FieldSession; catalog: CatalogItem[]; counts: FieldCount[]; locations: FieldLocation[]; auditLog: FieldLog[]; photos?: FieldPhoto[];
+  session: FieldSession; catalog: CatalogItem[]; counts: FieldCount[]; locations: FieldLocation[]; auditLog: FieldLog[]; photos?: FieldPhoto[]; audio?: FieldAudio[];
 }
 export const fieldStatuses: Record<FieldStatus, [string, string]> = {
   draft: ['مسودة', 'Draft'], active: ['جارية', 'Active'], paused: ['متوقفة مؤقتًا', 'Paused'],
