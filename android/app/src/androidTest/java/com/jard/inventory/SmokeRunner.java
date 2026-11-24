@@ -15,8 +15,9 @@ import org.json.JSONTokener;
 /** Runs real application UI and WebView, no test hooks in production code. */
 public final class SmokeRunner extends Instrumentation {
  private String phase;
+ private boolean mediaRequired;
  private String fieldFile,vaultFile;
- @Override public void onCreate(Bundle args){super.onCreate(args);phase=args.getString("phase","create");fieldFile=args.getString("fieldFile","");vaultFile=args.getString("vaultFile","");start();}
+ @Override public void onCreate(Bundle args){super.onCreate(args);phase=args.getString("phase","create");mediaRequired="yes".equals(args.getString("media","no"));fieldFile=args.getString("fieldFile","");vaultFile=args.getString("vaultFile","");start();}
  private WebView find(View v){if(v instanceof WebView)return (WebView)v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){WebView w=find(g.getChildAt(i));if(w!=null)return w;}}return null;}
  private Object js(WebView w,String source)throws Exception{
   ArrayBlockingQueue<String> q=new ArrayBlockingQueue<>(1);
@@ -147,7 +148,7 @@ public final class SmokeRunner extends Instrumentation {
   waitFor(w,contains("معاينة النسخة بعد التحقق"),"Validated real field backup");
   click(w,"استعادة");waitFor(w,contains("تمت الاستعادة بنجاح"),"Field backup restored");
   route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Restored audit");
-  clickPrefix(w,"JARD Smoke Audit");assertCount(w);waitFor(w,contains("مسلمة"),"Restored delivered status");
+  clickPrefix(w,"JARD Smoke Audit");assertCount(w);assertStoredEvidence(w);waitFor(w,contains("مسلمة"),"Restored delivered status");
   route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Empty vault screen");
   openDocument(w,"input[accept*='jardvault']",vaultFile);
   waitFor(w,"!!document.querySelector('input[aria-label=\\\"كلمة مرور النسخة\\\"]')","Encrypted backup selected");
@@ -158,6 +159,26 @@ public final class SmokeRunner extends Instrumentation {
   fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");
   waitFor(w,contains("JARD Smoke Reconciliation"),"Restored accounting reconciliation");
   clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);click(w,"قفل");
+ }
+ private void captureEvidence(WebView w)throws Exception{
+  // Real WebView getUserMedia and MediaRecorder, using the emulator's
+  // virtual camera and microphone. No generated blobs or mocked streams.
+  waitFor(w,contains("فتح كاميرا الأدلة"),"Evidence camera supported");
+  click(w,"فتح كاميرا الأدلة");
+  waitFor(w,"(()=>{const v=document.querySelector('video[aria-label=\\\"معاينة كاميرا الأدلة\\\"]');return !!v&&v.videoWidth>0&&v.videoHeight>0&&v.srcObject?.getVideoTracks().some(t=>t.readyState==='live')})()","Virtual camera live frames");
+  js(w,"window.__jardTestCamera=document.querySelector('video[aria-label=\\\"معاينة كاميرا الأدلة\\\"]').srcObject");
+  clickPrefix(w,"التقاط الدليل");
+  waitFor(w,"!!document.querySelector('img[alt=\\\"صورة جديدة\\\"]')&&window.__jardTestCamera.getTracks().every(t=>t.readyState==='ended')","Captured photo and released camera");
+  clickPrefix(w,"تسجيل ملاحظة");
+  waitFor(w,contains("إيقاف التسجيل"),"Audio recorder active");
+  SystemClock.sleep(3000);
+  clickPrefix(w,"إيقاف التسجيل");
+  waitFor(w,"!!document.querySelector('audio[aria-label=\\\"تسجيل جديد\\\"]')","Recorded audio clip");
+ }
+ private void assertStoredEvidence(WebView w)throws Exception{
+  if(!mediaRequired)return;
+  js(w,"window.__jardEvidenceOK=false;(()=>{const req=indexedDB.open('jard-field-v2');req.onsuccess=()=>{const db=req.result;const tx=db.transaction(['sessions','counts','evidence','audio']);const data={};for(const name of ['sessions','counts','evidence','audio']){const q=tx.objectStore(name).getAll();q.onsuccess=()=>data[name]=q.result;}tx.oncomplete=()=>{db.close();const s=data.sessions.find(s=>s.name==='JARD Smoke Audit');const c=data.counts.find(c=>c.sessionId===s?.id&&c.qty===7);const p=data.evidence.filter(p=>p.countId===c?.id),a=data.audio.filter(a=>a.countId===c?.id);window.__jardEvidenceOK=p.length===1&&p[0].blob instanceof Blob&&p[0].blob.size>0&&p[0].blob.type==='image/jpeg'&&a.length===1&&a[0].blob instanceof Blob&&a[0].blob.size>12;};};})()");
+  waitFor(w,"window.__jardEvidenceOK===true","Persisted photo and audio tied to exact count");
  }
  private String contains(String s){return "document.body.innerText.includes("+org.json.JSONObject.quote(s)+")";}
  @Override public void onStart(){
@@ -182,13 +203,14 @@ public final class SmokeRunner extends Instrumentation {
     if(!Boolean.TRUE.equals(js(w,"(()=>{const i=document.querySelector('input[aria-label=\"البحث أو الباركود\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'001234');i.dispatchEvent(new Event('input',{bubbles:true}));return true})()")))throw new AssertionError("Barcode input");
     clickPrefix(w,"JARD Smoke Item ·");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent.trim()==='الكمية الفعلية *')","Count editor");
     fill(w,"الكمية الفعلية *","7");fill(w,"الملاحظات","Smoke evidence");
-    click(w,"تسجيل الكمية");assertCount(w);
+    if(mediaRequired)captureEvidence(w);
+    click(w,"تسجيل الكمية");assertCount(w);assertStoredEvidence(w);
     click(w,"إكمال الجرد");waitFor(w,"[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='تسليم وقفل')","Completed status");
     click(w,"تسليم وقفل");waitFor(w,contains("مسلمة"),"Delivered status");assertCount(w);
     click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-print-portal')&&"+contains("JARD Smoke Item"),"Field report preview");
     click(w,"إغلاق");
     // Read real persisted rows, without changing them, to make the test handoff JSON.
-    js(w,"window.__smokeBundle=null;(()=>{const req=indexedDB.open('jard-field-v2');req.onsuccess=()=>{const db=req.result;const tx=db.transaction(['companies','sessions','counts','locations','auditLog']);const data={};for(const name of ['companies','sessions','counts','locations','auditLog']){const q=tx.objectStore(name).getAll();q.onsuccess=()=>data[name]=q.result;}tx.oncomplete=()=>{const s=data.sessions.find(s=>s.name==='JARD Smoke Audit');const c=data.companies.find(c=>c.id===s.companyId);window.__smokeBundle=JSON.stringify({schemaVersion:2,exportId:crypto.randomUUID(),exportedAt:new Date().toISOString(),company:{id:c.id,name:c.nameAr},session:s,catalog:s.catalog,counts:data.counts.filter(x=>x.sessionId===s.id),locations:data.locations.filter(x=>x.companyId===c.id),auditLog:data.auditLog.filter(x=>x.sessionId===s.id),photos:[],audio:[]});db.close();};};})()");
+    js(w,"window.__smokeBundle=null;(()=>{const req=indexedDB.open('jard-field-v2');req.onsuccess=()=>{const db=req.result;const tx=db.transaction(['companies','sessions','counts','locations','auditLog','evidence','audio']);const data={};for(const name of ['companies','sessions','counts','locations','auditLog','evidence','audio']){const q=tx.objectStore(name).getAll();q.onsuccess=()=>data[name]=q.result;}tx.oncomplete=async()=>{db.close();const s=data.sessions.find(s=>s.name==='JARD Smoke Audit');const c=data.companies.find(c=>c.id===s.companyId);const counts=data.counts.filter(x=>x.sessionId===s.id);const ids=new Set(counts.map(x=>x.id));const serialize=async p=>{const bytes=new Uint8Array(await p.blob.arrayBuffer());let raw='';for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));return {id:p.id,countId:p.countId,at:p.at,mime:p.blob.type,data:btoa(raw)}};window.__smokeBundle=JSON.stringify({schemaVersion:2,exportId:crypto.randomUUID(),exportedAt:new Date().toISOString(),company:{id:c.id,name:c.nameAr},session:s,catalog:s.catalog,counts,locations:data.locations.filter(x=>x.companyId===c.id),auditLog:data.auditLog.filter(x=>x.sessionId===s.id),photos:await Promise.all(data.evidence.filter(p=>ids.has(p.countId)).map(serialize)),audio:await Promise.all(data.audio.filter(p=>ids.has(p.countId)).map(serialize))});};};})()");
     waitFor(w,"typeof window.__smokeBundle==='string'","Read-only field handoff fixture");
     String bundle=(String)js(w,"window.__smokeBundle");
     if(bundle.contains("bookQty")||bundle.contains("unitCost"))throw new AssertionError("Financial data leaked into field handoff");
@@ -207,7 +229,7 @@ public final class SmokeRunner extends Instrumentation {
    }else{
     waitFor(w,contains("JARD Smoke Company"),"Company persisted after force stop");
     route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Audit persisted after force stop");
-    clickPrefix(w,"JARD Smoke Audit");assertCount(w);waitFor(w,contains("مسلمة"),"Delivery persisted");
+    clickPrefix(w,"JARD Smoke Audit");assertCount(w);assertStoredEvidence(w);waitFor(w,contains("مسلمة"),"Delivery persisted");
     route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault requires password after restart");
     fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");waitFor(w,contains("JARD Smoke Reconciliation"),"Encrypted reconciliation persisted");
     clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);

@@ -21,3 +21,6 @@
 
 ## Live field photo capture
 - Evidence editor offers local rear-camera preview and capture via getUserMedia, with file selection fallback. Camera tracks are released on capture, cancellation, backgrounding, disabled editor and unmount; late permission results are discarded. Frame processing shares existing JPEG size/signature checks; microphone and camera are mutually exclusive. Physical device and emulator camera acceptance remain required.
+
+## Media acceptance
+- CI smoke run requires actual WebView camera frames and MediaRecorder using emulator virtual devices; grants test-only media permissions, captures a JPEG and a clip, verifies their exact count association and persistence after restart/restore, compares package and backup bytes and checks the export index/checksum. This is not a physical-device microphone/camera test. The upgrade workflow leaves media optional for compatibility with the old baseline.
