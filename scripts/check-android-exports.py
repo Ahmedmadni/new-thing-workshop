@@ -1,0 +1,75 @@
+"""Validate bytes written by the Android system document picker; no third-party modules."""
+import base64
+import hashlib
+import io
+import json
+import pathlib
+import subprocess
+import zipfile
+import xml.etree.ElementTree as ET
+
+def adb(*args):
+    return subprocess.check_output(["adb", *args])
+# The smoke emulator is freshly created. Only synthetic fixtures are exported.
+paths = adb("shell", "find", "/sdcard/Download", "-maxdepth", "1", "-type", "f").decode().splitlines()
+names = {pathlib.PurePosixPath(p).name: p.strip() for p in paths}
+def one(prefix, suffix):
+    matches = [p for n,p in names.items() if n.startswith(prefix) and n.endswith(suffix)]
+    assert len(matches) == 1, (prefix,suffix,names)
+    return adb("exec-out","cat",matches[0])
+
+NS = {"s":"http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+def sheet_rows(data, name):
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        book = ET.fromstring(z.read("xl/workbook.xml"))
+        sheets = book.findall("s:sheets/s:sheet",NS)
+        index = next(i for i,s in enumerate(sheets,1) if s.attrib["name"]==name)
+        strings=[]
+        if "xl/sharedStrings.xml" in z.namelist():
+            strings=["".join(e.itertext()) for e in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("s:si",NS)]
+        rows=[]
+        for row in ET.fromstring(z.read(f"xl/worksheets/sheet{index}.xml")).findall("s:sheetData/s:row",NS):
+            vals={}
+            for cell in row.findall("s:c",NS):
+                col="".join(c for c in cell.attrib["r"] if c.isalpha())
+                v=cell.findtext("s:v",default="",namespaces=NS)
+                if cell.attrib.get("t")=="s": v=strings[int(v)]
+                elif cell.attrib.get("t")=="inlineStr": v="".join(cell.find("s:is",NS).itertext())
+                vals[col]=v
+            rows.append(vals)
+        assert len(rows)>=2
+        return [{header:row.get(col,"") for col,header in rows[0].items()} for row in rows[1:]]
+
+jard=one("jard-field-", ".jard")
+with zipfile.ZipFile(io.BytesIO(jard)) as z:
+    manifest=json.loads(z.read("manifest.json"))
+    for name,digest in manifest["checksums"].items():
+        assert hashlib.sha256(z.read(name)).hexdigest()==digest,name
+    counts=json.loads(z.read("counts.json"))
+    assert len(counts)==1 and counts[0]["qty"]==7
+    assert counts[0]["item"]["barcodes"]==["001234"]
+    assert json.loads(z.read("session.json"))["status"]=="delivered"
+    assert not any(k in counts[0]["item"] for k in ("bookQty","unitCost"))
+    assert sheet_rows(z.read("field-results.xlsx"),"Inventory")[0]["physicalQty"]=="7"
+field=sheet_rows(one("jard-field-", ".xlsx"),"Inventory")[0]
+assert field["physicalQty"]=="7" and field["barcode"]=="001234"
+assert "bookQty" not in field and "unitCost" not in field
+recon=sheet_rows(one("jard-reconciliation-", ".xlsx"),"Reconciliation")[0]
+assert float(recon["physical"])==7 and float(recon["bookQty"])==10
+assert float(recon["diff"])==-3 and float(recon["differenceValue"])==-15
+assert recon["currency"]=="SAR"
+def envelope(data,kind):
+    e=json.loads(data)
+    assert e["kind"]==kind and e["version"]==1
+    assert hashlib.sha256(e["payload"].encode()).hexdigest()==e["sha256"]
+    return json.loads(e["payload"])
+backup=envelope(one("jard-field-", ".jardbackup"),"jard-field-backup")
+assert len(backup["companies"])==1 and len(backup["sessions"])==1 and len(backup["counts"])==1
+assert backup["counts"][0]["qty"]==7 and len(backup["exports"])>=2
+assert "snapshots" not in backup and "matches" not in backup
+vault_bytes=one("jard-vault-", ".jardvault")
+vault=envelope(vault_bytes,"jard-vault-backup")
+assert set(vault)=={"salt","iv","bytes"} and len(base64.b64decode(vault["salt"]))==16
+assert len(base64.b64decode(vault["iv"]))==12 and len(base64.b64decode(vault["bytes"]))>16
+assert b"JARD Smoke Reconciliation" not in vault_bytes
+print("JARD_NATIVE_EXPORT_PASS: 5 real saved files, package hashes, inventory 7, book 10, difference -3 / -15 SAR, field backup and encrypted vault envelope")

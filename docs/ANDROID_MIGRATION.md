@@ -10,3 +10,6 @@
 
 ## Extended workflow acceptance
 - The emulator imports a synthetic catalog CSV with deliberately excluded financial columns, enters a quantity by barcode lookup, delivers the session, opens its print preview, reads a test JSON handoff from the actual stored rows, imports it and a separate book CSV into the encrypted workspace, checks a -3 unit / -15 SAR shortage, and checks both field and accounting records after force-stop. File inputs are populated by test DataTransfer, not by the Android system picker; JSON test fixture is not a native file export. Native camera/mic, file picker and PDF creation remain physical acceptance tasks.
+
+## 0.17.0 — Native file acceptance
+- A third emulator phase requests actual Android document creation, selects Downloads when the drawer is available and saves JARD, field Excel, accounting Excel, field backup and encrypted vault backup. A separate Python verifier reads the actual bytes via adb and checks ZIP hashes, quantity, variance, leading zeros, separation of book fields and backup envelope checksums. This is not an actual restore or print-to-PDF test. Physical cameras, system variants, stable signing and upgrade remain outstanding.

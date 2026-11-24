@@ -53,6 +53,58 @@ public final class SmokeRunner extends Instrumentation {
  private void assertVariance(WebView w)throws Exception{
   waitFor(w,"[...document.querySelectorAll('tbody tr')].some(r=>r.innerText.includes('JARD Smoke Item')&&[...r.cells].some(c=>c.innerText.trim()==='-3')&&[...r.cells].some(c=>c.innerText.trim()==='-15.00'))","Inventory shortage -3 and value -15");
  }
+ private android.view.accessibility.AccessibilityNodeInfo nativeNode(String label,boolean id){
+  android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+  if(root==null)return null;
+  if(id){for(String pkg:new String[]{"com.google.android.documentsui","com.android.documentsui"}){java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes=root.findAccessibilityNodeInfosByViewId(pkg+":id/"+label);if(!nodes.isEmpty())return nodes.get(0);}}
+  else{return findNative(root,label);}
+  return null;
+ }
+ private android.view.accessibility.AccessibilityNodeInfo findNative(android.view.accessibility.AccessibilityNodeInfo n,String label){
+  if(n==null)return null;
+  if(label.equalsIgnoreCase(String.valueOf(n.getText()))||label.equalsIgnoreCase(String.valueOf(n.getContentDescription())))return n;
+  for(int i=0;i<n.getChildCount();i++){android.view.accessibility.AccessibilityNodeInfo found=findNative(n.getChild(i),label);if(found!=null)return found;}
+  return null;
+ }
+ private void nativeClick(android.view.accessibility.AccessibilityNodeInfo n)throws Exception{
+  for(android.view.accessibility.AccessibilityNodeInfo node=n;node!=null;node=node.getParent()){if(node.isClickable()&&node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))return;}
+  throw new AssertionError("Native control not clickable");
+ }
+ private android.view.accessibility.AccessibilityNodeInfo awaitNative(String id,String label)throws Exception{
+  long end=SystemClock.elapsedRealtime()+30000;
+  while(SystemClock.elapsedRealtime()<end){android.view.accessibility.AccessibilityNodeInfo n=nativeNode(id,true);if(n==null)n=nativeNode(label,false);if(n!=null&&n.isEnabled())return n;SystemClock.sleep(250);}
+  throw new AssertionError("Native document picker control missing: "+label);
+ }
+ private void saveDocument()throws Exception{
+  awaitNative("action_menu_save","Save");
+  // Explicitly choose Downloads rather than relying on a remembered directory.
+  android.view.accessibility.AccessibilityNodeInfo menu=nativeNode("Show roots",false);
+  if(menu==null)menu=nativeNode("Open navigation drawer",false);
+  if(menu==null)menu=nativeNode("toolbar",true)==null?null:nativeNode("Show roots",false);
+  if(menu!=null){nativeClick(menu);nativeClick(awaitNative("jard_nonexistent","Downloads"));}
+  nativeClick(awaitNative("action_menu_save","Save"));
+  long end=SystemClock.elapsedRealtime()+30000;
+  while(SystemClock.elapsedRealtime()<end){android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();if(root!=null&&"com.jard.inventory".contentEquals(root.getPackageName()))return;SystemClock.sleep(300);}
+  throw new AssertionError("Save picker did not return to JARD");
+ }
+ private void exportField(WebView w,String format)throws Exception{
+  if(!Boolean.TRUE.equals(js(w,"(()=>{const el=document.querySelector('select[aria-label=\\\"Export format\\\"]');if(!el)return false;el.value="+org.json.JSONObject.quote(format)+";el.dispatchEvent(new Event('change',{bubbles:true}));return true})()")))throw new AssertionError("Export format");
+  click(w,"تصدير");saveDocument();SystemClock.sleep(1200);
+ }
+ private void fileAcceptance(WebView w)throws Exception{
+  android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;getUiAutomation().setServiceInfo(info);
+  route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Existing session");
+  clickPrefix(w,"JARD Smoke Audit");assertCount(w);
+  exportField(w,"jard");exportField(w,"xlsx");
+  route(w,"/settings");waitFor(w,contains("النسخ الاحتياطي الميداني"),"Field backup screen");
+  click(w,"تنزيل نسخة");saveDocument();waitFor(w,contains("تم تجهيز تنزيل النسخة"),"Backup saved acknowledgement");
+  route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault screen");
+  fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");waitFor(w,contains("JARD Smoke Reconciliation"),"Vault unlocked for export");
+  clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);
+  click(w,"تصدير Excel");saveDocument();SystemClock.sleep(1200);
+  click(w,"تنزيل نسخة مشفرة");saveDocument();waitFor(w,contains("تحقق من حفظ الملف"),"Encrypted backup saved acknowledgement");
+  click(w,"قفل");
+ }
  private String contains(String s){return "document.body.innerText.includes("+org.json.JSONObject.quote(s)+")";}
  @Override public void onStart(){
   Bundle result=new Bundle();Activity activity=null;
@@ -62,7 +114,8 @@ public final class SmokeRunner extends Instrumentation {
    waitFor(w,contains("لوحة العمل"),"Offline home did not load");
    waitFor(w,"window.isSecureContext&&!!crypto.subtle&&!!indexedDB&&!!window.JardAndroid","Local secure context and native bridge");
    route(w,"/companies");waitFor(w,"location.hash.includes('companies')&&!!document.querySelector('h1')&&document.querySelector('h1').textContent.includes('الشركات')","Companies route");
-   if("create".equals(phase)){
+   if("files".equals(phase)){fileAcceptance(w);}
+   else if("create".equals(phase)){
     click(w,"إضافة شركة");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent==='الاسم العربي')","Company form");
     fill(w,"الاسم العربي","JARD Smoke Company");click(w,"حفظ");waitFor(w,contains("JARD Smoke Company"),"Company creation");
     route(w,"/import");waitFor(w,"!!document.querySelector('input[type=file][accept*=csv]')","Catalog import input");
