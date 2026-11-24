@@ -1,8 +1,9 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { Home, ClipboardList, Package, ScanLine, Building2, Upload, BarChart3, Settings, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Home, ClipboardList, Package, ScanLine, Building2, Upload, BarChart3, Settings, PanelLeftClose, PanelLeftOpen, Scale } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Logo } from "./Logo";
 import { usePrefs } from "@/lib/prefs";
+import { Button } from "./ui/button";
 import type { Key } from "@/lib/i18n";
 
 const nav: { to: string; k: Key; icon: typeof Home }[] = [
@@ -17,7 +18,7 @@ const nav: { to: string; k: Key; icon: typeof Home }[] = [
 ];
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { t } = usePrefs();
+  const { t, lang } = usePrefs();
   const [collapsed, setCollapsed] = useState(false);
   const path = useLocation({ select: (l) => l.pathname });
   const active = (to: string) => (to === "/" ? path === "/" : path.startsWith(to));
@@ -28,7 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <aside className={`sticky top-0 hidden h-screen shrink-0 flex-col border-e bg-muted/40 p-3 md:flex ${collapsed ? "w-[68px]" : "w-60"}`}>
         <div className="mb-6 flex items-center gap-2 px-1">
           <Logo />
-          {!collapsed && <div className="leading-tight"><div className="font-semibold tracking-wide">JARD</div><div className="label-xs">جرد</div></div>}
+          {!collapsed && <div className="leading-tight"><div className="font-semibold tracking-normal">JARD</div><div className="label-xs">جرد</div></div>}
         </div>
         <nav className="flex flex-1 flex-col gap-1">
           {nav.map((n) => (
@@ -37,10 +38,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               <n.icon className="size-[18px] shrink-0" />{!collapsed && t(n.k)}
             </Link>
           ))}
+          <Link to="/accounting" title={lang === "ar" ? "المطابقة المحاسبية" : "Accounting reconciliation"} className={`flex h-10 items-center gap-3 rounded-md px-3 text-sm ${active("/accounting") ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary"}`}><Scale className="size-[18px] shrink-0" />{!collapsed && (lang === "ar" ? "المطابقة المحاسبية" : "Reconciliation")}</Link>
         </nav>
-        <button className="btn btn-ghost" onClick={() => setCollapsed(!collapsed)} aria-label="toggle sidebar">
+        <Button variant="ghost" className="btn btn-ghost" onClick={() => setCollapsed(!collapsed)} aria-label="toggle sidebar">
           {collapsed ? <PanelLeftOpen className="size-4 rtl:rotate-180" /> : <PanelLeftClose className="size-4 rtl:rotate-180" />}
-        </button>
+        </Button>
       </aside>
 
       <main className="min-w-0 flex-1 pb-24 md:pb-0">
@@ -73,7 +75,7 @@ function MobileItem({ to, icon: Icon, label, on }: { to: string; icon: typeof Ho
 export function PageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <h1 className="text-2xl font-semibold tracking-normal">{title}</h1>
       <div className="flex flex-wrap gap-2">{actions}</div>
     </div>
   );

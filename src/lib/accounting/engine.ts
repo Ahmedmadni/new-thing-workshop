@@ -3,7 +3,7 @@ import type { AccountingSession, BookBalance, Match } from './model';
 import type { FieldCount } from '../field/model';
 export function normalizeName(v: string) { return v.normalize('NFKC').toLocaleLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); }
 export function balances(session: AccountingSession) { return session.snapshots.flatMap(s => s.rows); }
-export function fieldRows(session: AccountingSession) { return session.fields.flatMap(b => activeCounts(b.counts)); }
+export function fieldRows(session: AccountingSession) { return session.fields.flatMap(b => activeCounts(b.counts).map(c => ({ ...c, locationId: b.locations.find(l => l.id === c.locationId)?.name ?? c.locationId }))); }
 export function suggestMatches(fields: FieldCount[], books: BookBalance[]): Match[] {
   const matches = fields.map(f => {
     const i = f.item;
@@ -17,10 +17,11 @@ export function suggestMatches(fields: FieldCount[], books: BookBalance[]): Matc
       if (candidates.length > 1) return { fieldId: f.id, bookId: '', state: 'ambiguous' as const, reason, approved: false };
       const b = candidates[0]; if (!b) continue;
       if (f.unit && b.unit && f.unit !== b.unit) return { fieldId: f.id, bookId: b.id, state: 'unit_conflict' as const, reason, approved: false };
+      if (f.locationId && b.location && normalizeName(f.locationId) !== normalizeName(b.location)) return { fieldId: f.id, bookId: b.id, state: 'location_conflict' as const, reason, approved: false };
       if (f.needsReview) return { fieldId: f.id, bookId: b.id, state: 'pending' as const, reason: 'Field count needs review', approved: false };
       return { fieldId: f.id, bookId: b.id, state: 'exact' as const, reason, approved: true };
     }
-    const names = books.filter(b => normalizeName(b.name) === normalizeName(i.name));
+    const names = books.filter(b => b.kind === i.kind && normalizeName(b.name) === normalizeName(i.name));
     return { fieldId: f.id, bookId: names.length === 1 ? names[0]?.id ?? '' : '', state: names.length ? 'suggested' as const : 'unmatched_field' as const, reason: names.length ? 'name only — review required' : 'No identifier match', approved: false };
   });
   // Multiple field events to one balance may overlap; never sum silently.
@@ -61,8 +62,41 @@ export const matchLabels: Record<string, [string, string]> = {
 };
 export function accountingRows(session: AccountingSession) {
   const fields = fieldRows(session); const books = balances(session);
-  const rows = session.matches.map(m => { const f = fields.find(f => f.id === m.fieldId); const b = books.find(b => b.id === m.bookId); return { match: m, field: f, book: b, ...discrepancy(f, b, m.approved) }; });
+  const rows = session.matches.map(m => { const members = fields.filter(f => (m.fieldIds ?? [m.fieldId]).includes(f.id)); const first = members[0]; const f = first ? { ...first, qty: members.reduce((sum, c) => sum + c.qty, 0) } : undefined; const b = books.find(b => b.id === m.bookId); return { match: m, field: f, book: b, ...discrepancy(f, b, m.approved) }; });
   const matchedBook = new Set(session.matches.filter(m => m.approved).map(m => m.bookId));
   for (const b of books) if (!matchedBook.has(b.id)) rows.push({ match: { fieldId: '', bookId: b.id, state: 'unmatched_book', reason: '', approved: false }, field: undefined, book: b, ...discrepancy(undefined, b, false) });
   return rows;
+}
+
+export function reviewMatch(session: AccountingSession, fieldId: string, bookId: string, reason: string, action: 'confirm' | 'reject' | 'discovered' = 'confirm'): AccountingSession {
+  if (session.status !== 'review' || !reason.trim()) throw new Error('المراجعة تتطلب عملية مفتوحة وسببًا / Open review and reason required');
+  const f = fieldRows(session).find(f => f.id === fieldId); const b = balances(session).find(b => b.id === bookId);
+  if (!f || (action === 'confirm' && !b)) throw new Error('سجل غير صالح / Invalid record');
+  if (action === 'confirm' && b && (b.kind !== f.item.kind || (b.unit && f.unit && b.unit !== f.unit))) throw new Error('اختلاف النوع أو الوحدة؛ لا يمكن الاعتماد / Kind or unit conflict');
+  if (action === 'confirm' && session.matches.some(m => m.fieldId !== fieldId && m.approved && m.bookId === bookId)) throw new Error('الرصيد مرتبط بعد آخر؛ راجع تجميع نطاق العد أولًا / Balance already matched');
+  const match: Match = { fieldId, bookId: action === 'confirm' ? bookId : '', state: action === 'confirm' ? 'manual' : action === 'discovered' ? 'unmatched_field' : 'pending', reason: reason.trim(), approved: action !== 'reject' };
+  return { ...session, matches: [...session.matches.filter(m => m.fieldId !== fieldId), match], reviews: [...session.reviews, { at: Date.now(), action, fieldId, bookId, reason: reason.trim() }] };
+}
+export function mergeCounts(session: AccountingSession, bookId: string, reason: string): AccountingSession {
+  if (session.status !== 'review' || !reason.trim()) throw new Error('سبب مراجعة النطاق مطلوب / Scope review reason required');
+  const matches = session.matches.filter(m => m.bookId === bookId); const ids = matches.flatMap(m => m.fieldIds ?? [m.fieldId]);
+  const fields = fieldRows(session).filter(f => ids.includes(f.id)); const b = balances(session).find(b => b.id === bookId); const first = fields[0];
+  if (!b || !first || fields.length < 2 || b.kind === 'asset' || fields.some(f => f.item.kind !== b.kind || f.unit !== b.unit || f.needsReview)) throw new Error('التجميع غير صالح؛ راجع الوحدة والنوع والعد / Invalid count consolidation');
+  return { ...session, matches: [...session.matches.filter(m => m.bookId !== bookId), { fieldId: first.id, fieldIds: ids, bookId, state: 'manual', reason, approved: true }], reviews: [...session.reviews, { at: Date.now(), action: 'scope-consolidation', fieldId: ids.join(','), bookId, reason }] };
+}
+export function datesDiffer(session: AccountingSession) {
+  return fieldRows(session).some(f => { const m = session.matches.find(m => (m.fieldIds ?? [m.fieldId]).includes(f.id)); const b = balances(session).find(b => b.id === m?.bookId); return !!b && (b.balanceDate || session.cutoff) !== new Date(f.at).toISOString().slice(0, 10); });
+}
+export function approveAccounting(session: AccountingSession, reason: string): AccountingSession {
+  if (session.status !== 'review' || !reason.trim() || !session.fields.length || !session.snapshots.length) throw new Error('البيانات وسبب الاعتماد مطلوبان / Data and approval reason required');
+  const covered = new Set(session.matches.flatMap(m => m.fieldIds ?? [m.fieldId]));
+  if (fieldRows(session).some(f => !covered.has(f.id)) || session.matches.some(m => !m.approved) || accountingRows(session).some(r => r.state === 'pending' || r.state === 'unit_conflict')) throw new Error('توجد حالات معلقة يجب مراجعتها / Pending records require review');
+  if (datesDiffer(session) && !session.movementsReviewed) throw new Error('راجع الحركات بين تاريخ الرصيد والعد / Review intervening movements');
+  return { ...session, status: 'approved', reviews: [...session.reviews, { at: Date.now(), action: 'approved', fieldId: '', bookId: '', reason }] };
+}
+export function accountingMetrics(session: AccountingSession) {
+  const rows = accountingRows(session); const shortage = rows.filter(r => r.state === 'shortage'); const surplus = rows.filter(r => r.state === 'surplus');
+  const financial = new Map<string, { shortage: number; surplus: number }>();
+  for (const r of rows) if (r.value !== null && r.book) { const currency = r.book.currency || 'غير محددة / Unspecified'; const prev = financial.get(currency) ?? { shortage: 0, surplus: 0 }; if (r.value < 0) prev.shortage += -r.value; else prev.surplus += r.value; financial.set(currency, prev); }
+  return { book: balances(session).length, physical: fieldRows(session).length, matched: rows.filter(r => r.state === 'matched').length, shortage: shortage.length, surplus: surplus.length, uncounted: rows.filter(r => r.state === 'not_counted').length, pending: session.matches.filter(m => !m.approved).length, unvalued: [...shortage, ...surplus].filter(r => r.value === null).length, damaged: fieldRows(session).filter(f => f.condition === 'damaged').length, financial };
 }

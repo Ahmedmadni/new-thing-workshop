@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 export const catalogFields = ['name', 'nameEn', 'code', 'assetNumber', 'barcode', 'category', 'unit', 'serial', 'manufacturer', 'model', 'notes'] as const;
 export const bookFields = ['id', 'kind', ...catalogFields, 'bookQty', 'unitCost', 'totalValue', 'acquisitionCost', 'depreciation', 'netValue', 'location', 'custodian', 'balanceDate', 'currency'] as const;
 export const labels: Record<string, [string, string]> = {
+  physicalQty: ['الكمية الفعلية', 'Physical quantity'], countedAt: ['وقت العد', 'Count time'], countedBy: ['القائم بالجرد', 'Counted by'], condition: ['الحالة', 'Condition'], originalId: ['معرف الدليل', 'Catalog ID'], recordId: ['معرف العد', 'Count ID'],
   name: ['البيان', 'Description'], nameEn: ['البيان الإنجليزي', 'English description'], code: ['كود الصنف', 'Item code'],
   assetNumber: ['رقم الأصل', 'Asset number'], barcode: ['الباركود', 'Barcode'], category: ['التصنيف', 'Category'], unit: ['الوحدة', 'Unit'],
   serial: ['الرقم التسلسلي', 'Serial number'], manufacturer: ['الشركة المصنعة', 'Manufacturer'], model: ['الموديل', 'Model'], notes: ['الملاحظات', 'Notes'],
@@ -10,6 +11,7 @@ export const labels: Record<string, [string, string]> = {
   location: ['الموقع الدفتري', 'Book location'], custodian: ['العهدة', 'Custodian'], balanceDate: ['تاريخ الرصيد', 'Balance date'], currency: ['العملة', 'Currency'], id: ['معرف السجل', 'Record ID'], kind: ['نوع السجل', 'Record kind'],
 };
 const aliases: Record<string, RegExp> = {
+  physicalQty: /physical.?qty|actual.?qty|الكمية الفعلية/i, countedAt: /counted.?at|وقت العد/i, countedBy: /counted.?by|القائم بالجرد/i, condition: /condition|الحالة/i, originalId: /original.?id|معرف الدليل/i, recordId: /record.?id|معرف العد/i,
   nameEn: /english|الإنجليزي|الانجليزي/i, assetNumber: /asset\s*(number|id)|رقم\s*الأصل|رقم\s*الاصل/i,
   code: /item\s*code|sku|^code$|كود|رمز/i, barcode: /bar.?code|باركود/i, serial: /serial|تسلسلي/i,
   bookQty: /book.*(qty|quant)|balance.*qty|الكمية.*الدفتر|رصيد|^quantity$|^qty$/i,
