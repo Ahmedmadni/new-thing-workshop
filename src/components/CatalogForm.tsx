@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { fieldDb } from '@/lib/field/db';
+import { internalConflict } from '@/lib/field/barcode';
 import { sanitizeCatalog, type CatalogItem, type Kind } from '@/lib/field/model';
 import { catalogFields, labels } from '@/lib/field/spreadsheet';
 import { usePrefs } from '@/lib/prefs';
@@ -11,9 +12,12 @@ export function CatalogForm({ companyId, barcode = '', onSaved, onCancel }: { co
   const save = async () => {
     try {
       const item = sanitizeCatalog(values, companyId, kind);
+      await fieldDb.transaction('rw',fieldDb.catalog,fieldDb.sessions,fieldDb.counts,async()=>{
       const existing = await fieldDb.catalog.where('companyId').equals(companyId).toArray();
+      const history=[...(await fieldDb.sessions.where('companyId').equals(companyId).toArray()).flatMap(s=>s.catalog),...(await fieldDb.counts.toArray()).map(c=>c.item).filter(i=>i.companyId===companyId)];
+      if(internalConflict(item,[...existing,...history]))throw new Error(l('تعارض باركود داخلي','Internal barcode conflict'));
       if (existing.some(i => (item.code && i.code === item.code) || (item.assetNumber && i.assetNumber === item.assetNumber))) throw new Error(l('الكود أو رقم الأصل مكرر', 'Duplicate code or asset number'));
-      await fieldDb.catalog.add(item); onSaved(item);
+      await fieldDb.catalog.add(item); }); onSaved(item);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   };
   return <form onSubmit={e => { e.preventDefault(); void save(); }} className="grid gap-3 sm:grid-cols-2">

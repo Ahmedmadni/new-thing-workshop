@@ -1,13 +1,17 @@
 import { fieldDb, fieldLog, uid } from './db';
+import { internalConflict } from './barcode';
 import { checkPhoto, MAX_PHOTOS_PER_COUNT, MAX_SESSION_PHOTO_BYTES } from './photos';
 import { activeCounts, sanitizeCatalog, validateCount, type CatalogItem, type FieldSession, type FieldCount, type FieldStatus } from './model';
 export async function importCatalog(rows: Record<string, unknown>[], companyId: string, kind: 'inventory' | 'asset') {
+  return fieldDb.transaction('rw',fieldDb.catalog,fieldDb.sessions,fieldDb.counts,async()=>{
   const existing = await fieldDb.catalog.where('companyId').equals(companyId).toArray();
+  const history=[...(await fieldDb.sessions.where('companyId').equals(companyId).toArray()).flatMap(s=>s.catalog),...(await fieldDb.counts.toArray()).map(c=>c.item).filter(i=>i.companyId===companyId)];
   const accepted: CatalogItem[] = []; const errors: string[] = []; const conflicts: string[] = [];
   for (const [index, row] of rows.entries()) {
     try {
       const item = sanitizeCatalog(row, companyId, kind);
       const pool = [...existing, ...accepted];
+      if(internalConflict(item,[...pool,...history])){errors.push(`${index+1}: Internal barcode conflict / تعارض باركود داخلي`);continue;}
       if (pool.some(i => (item.code && i.code === item.code) || (item.assetNumber && i.assetNumber === item.assetNumber))) {
         errors.push(`${index + 1}: كود أو رقم أصل مكرر / Duplicate identifier`); continue;
       }
@@ -17,6 +21,7 @@ export async function importCatalog(rows: Record<string, unknown>[], companyId: 
   }
   await fieldDb.catalog.bulkAdd(accepted);
   return { imported: accepted.length, errors, conflicts };
+  });
 }
 export async function createFieldSession(input: Omit<FieldSession, 'id' | 'createdAt' | 'catalog' | 'revision' | 'catalogVersion'>, useCatalog: boolean) {
   const all = useCatalog ? await fieldDb.catalog.where('companyId').equals(input.companyId).toArray() : [];
@@ -78,13 +83,15 @@ export function lookupItems(session: FieldSession, query: string) {
   return session.catalog.filter(i => [i.name, i.nameEn, i.code, i.assetNumber, i.serial, i.category, ...i.barcodes].some(v => v.toLocaleLowerCase().includes(q)));
 }
 export async function linkFieldBarcode(sessionId: string, itemId: string, barcode: string) {
-  return fieldDb.transaction('rw', fieldDb.sessions, fieldDb.auditLog, async () => {
+  return fieldDb.transaction('rw', fieldDb.sessions, fieldDb.auditLog, fieldDb.catalog, fieldDb.counts, async () => {
     const session = await fieldDb.sessions.get(sessionId);
     if (!session || !['draft', 'active'].includes(session.status)) throw new Error('الجلسة مقفلة أو متوقفة / Session locked or paused');
     const item = session.catalog.find(i => i.id === itemId);
     const value = barcode.trim();
     if (!item || !value) throw new Error('سجل أو باركود غير صالح / Invalid item or barcode');
     const copy = { ...item, barcodes: [...new Set([...item.barcodes, value])] };
+    const pool=[...(await fieldDb.catalog.where('companyId').equals(session.companyId).toArray()),...(await fieldDb.sessions.where('companyId').equals(session.companyId).toArray()).flatMap(s=>s.catalog),...(await fieldDb.counts.toArray()).map(c=>c.item).filter(i=>i.companyId===session.companyId)];
+    if(internalConflict(copy,pool))throw new Error('Internal barcode conflict / تعارض باركود داخلي');
     await fieldDb.sessions.update(sessionId, { catalog: session.catalog.map(i => i.id === itemId ? copy : i) });
     await fieldLog(sessionId, 'barcode-linked', `${itemId}: ${value}`);
     return copy;

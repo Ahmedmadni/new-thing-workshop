@@ -172,3 +172,16 @@
   .jard-report-paper tr {break-inside:avoid;}
   .jard-report-photo-grid img {height:42mm;}
 }
+
+/* Physical label sizes in millimeters. Keep barcode quiet zones intact. */
+.jard-label-sheets{padding:12px;overflow-x:auto;}
+.jard-label-sheet{background:white;color:#151515;display:grid;gap:2mm;align-content:start;justify-content:start;width:273mm;min-height:186mm;padding:0;margin:10px auto;}
+.jard-label-size-70{grid-template-columns:repeat(3,70mm);}
+.jard-label-size-90{grid-template-columns:repeat(2,90mm);}
+.jard-barcode-label{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:space-between;overflow:hidden;border:1px solid #aaa;padding:2mm;font:400 9pt/1.15 "IBM Plex Sans Arabic","IBM Plex Sans",sans-serif;break-inside:avoid;}
+.jard-label-size-70 .jard-barcode-label{height:35mm;}
+.jard-label-size-90 .jard-barcode-label{height:45mm;}
+.jard-label-company,.jard-barcode-label strong,.jard-barcode-label small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.jard-label-company{font-size:8pt;}.jard-barcode-label small{font-size:7pt;}.jard-label-bars{width:100%;height:14mm;flex-shrink:0;background:#fff;}.jard-label-size-90 .jard-label-bars{height:20mm;}
+.jard-label-code{font:500 9pt "IBM Plex Sans",sans-serif;letter-spacing:1px;}
+@media print{.jard-label-sheets{padding:0;overflow:visible;}.jard-label-sheet{width:auto;min-height:0;margin:0;break-after:page;}.jard-label-sheet:last-child{break-after:auto;}.jard-barcode-label{print-color-adjust:exact;-webkit-print-color-adjust:exact;}}
