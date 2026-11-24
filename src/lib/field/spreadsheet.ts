@@ -90,14 +90,19 @@ const aliases: Record<string, RegExp> = {
   id: /^id$|معرف/i,
   kind: /kind|نوع.*سجل/i,
 };
+function normalizeHeader(s: string) { return s.normalize('NFKC').trim().toLowerCase().replace(/[\\u064b-\\u065f\\u0670\\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/[\\s_-]+/g,''); }
 export function guessColumns(headers: string[], fields: readonly string[]) {
   const result: Record<number, string> = {};
   const used = new Set<string>();
   for (const [i, h] of headers.entries()) {
-    const field = Object.keys(aliases).find(
-      (f) => fields.includes(f) && !used.has(f) && aliases[f]?.test(h),
-    );
-    if (field) {
+    const normalized = normalizeHeader(h);
+    if (!normalized) continue;
+    // Resolve semantics before checking allowed fields. A financial heading
+    // must not fall through to a broad identity alias (e.g. تكلفة الوحدة).
+    const exact = Object.keys(labels).find(f =>
+      [f, ...labels[f]!].some(value => normalizeHeader(value) === normalized));
+    const field = exact ?? Object.keys(aliases).find(f => aliases[f]?.test(h.trim()));
+    if (field && fields.includes(field) && !used.has(field)) {
       result[i] = field;
       used.add(field);
     }

@@ -26,7 +26,7 @@ public final class SmokeRunner extends Instrumentation {
  private void waitFor(WebView w,String expression,String label)throws Exception{
   long end=SystemClock.elapsedRealtime()+40000;
   while(SystemClock.elapsedRealtime()<end){if(Boolean.TRUE.equals(js(w,expression)))return;SystemClock.sleep(300);}
-  throw new AssertionError(label+" — "+js(w,"document.body.innerText.slice(0,1200)"));
+  throw new AssertionError(label+" — "+js(w,"document.body.innerText.slice(0,4000)"));
  }
  private void route(WebView w,String path)throws Exception{js(w,"location.hash="+org.json.JSONObject.quote(path));}
  private void click(WebView w,String text)throws Exception{
@@ -91,8 +91,8 @@ public final class SmokeRunner extends Instrumentation {
     file(w,"input[aria-label=\"حزمة الجرد\"]","field.json",bundle,"application/json");
     waitFor(w,contains("JARD Smoke Audit"),"Imported actual field records");
     String date=(String)js(w,"new Date().toISOString().slice(0,10)");
-    file(w,"input[type=file][accept*=csv]","book.csv","name,code,unit,bookQty,unitCost,balanceDate,currency\nJARD Smoke Item,SMOKE001,piece,10,5,"+date+",SAR","text/csv");
-    clickPrefix(w,"اعتماد الاستيراد");waitFor(w,contains("كشف محفوظ غير قابل للتعديل"),"Book snapshot saved");
+    file(w,"input[aria-label=\"ملف الأرصدة الدفترية\"]","book.csv","name,code,unit,bookQty,unitCost,balanceDate,currency\nJARD Smoke Item,SMOKE001,piece,10,5,"+date+",SAR","text/csv");
+    waitFor(w,"[...document.querySelectorAll('button')].some(b=>b.textContent.trim().startsWith('اعتماد الاستيراد')&&!b.disabled&&b.getBoundingClientRect().width>0)","Book import preview");clickPrefix(w,"اعتماد الاستيراد");waitFor(w,contains("كشف محفوظ غير قابل للتعديل"),"Book snapshot saved");
     click(w,"المطابقات والفروقات");click(w,"تنفيذ المطابقة الأولية");assertVariance(w);
     click(w,"قفل");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault locked");
 
