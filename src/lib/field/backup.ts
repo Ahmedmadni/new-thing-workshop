@@ -3,6 +3,7 @@ import Dexie from 'dexie';
 import { identifiers,isInternalBarcode } from './barcode';
 import { fieldDb } from './db';
 import { serializePhoto, validatePhotos, decodePhoto } from './photos';
+import {serializeAudio,validateAudio} from './audio';
 import { packBackup,unpackBackup } from '../backup-envelope';
 const id=z.string().min(1).max(200);
 const str=z.string();const time=z.number().finite().nonnegative().max(8.64e15);
@@ -15,7 +16,8 @@ const log=z.object({id,sessionId:id,at:time,action:str,detail:str}).strict();
 const exportRow=z.object({id,sessionId:id,at:time,revision:z.number().int().positive()}).strict();
 const meta=z.object({id:z.literal('legacy-v1'),value:str}).strict();
 const photo=z.object({id,countId:id,mime:z.enum(['image/jpeg','image/png','image/webp']),at:time,data:str}).strict();
-const schema=z.object({companies:z.array(company),locations:z.array(location),catalog:z.array(item),sessions:z.array(session),counts:z.array(count),auditLog:z.array(log),exports:z.array(exportRow),meta:z.array(meta),photos:z.array(photo)}).strict();
+const audio=z.object({id,countId:id,mime:z.enum(['audio/webm','audio/ogg','audio/mp4']),at:time,data:str}).strict();
+const schema=z.object({companies:z.array(company),locations:z.array(location),catalog:z.array(item),sessions:z.array(session),counts:z.array(count),auditLog:z.array(log),exports:z.array(exportRow),meta:z.array(meta),photos:z.array(photo),audio:z.array(audio).default([])}).strict();
 export type FieldBackup=z.infer<typeof schema>;
 function unique(rows:{id:string}[]){const ids=new Set(rows.map(r=>r.id));if(ids.size!==rows.length)throw new Error('Duplicate backup ID');return ids;}
 export function validateFieldBackup(value:unknown):FieldBackup{
@@ -38,15 +40,16 @@ export function validateFieldBackup(value:unknown):FieldBackup{
   const groups=new Map<string,typeof b.photos>();
   for(const p of b.photos){const key=counts.get(p.countId)!.sessionId;const g=groups.get(key)??[];g.push(p);groups.set(key,g);}
   for(const photos of groups.values())validatePhotos(photos,new Set(photos.map(p=>p.countId)));
+  unique(b.audio);const audioGroups=new Map<string,typeof b.audio>();for(const a of b.audio){const c=counts.get(a.countId);if(!c)throw Error('Orphan audio');const g=audioGroups.get(c.sessionId)??[];g.push(a);audioGroups.set(c.sessionId,g);}for(const g of audioGroups.values())validateAudio(g,new Set(g.map(a=>a.countId)));
   return b;
 }
 export async function captureFieldBackup():Promise<FieldBackup>{
   const snapshot=await fieldDb.transaction('r',fieldDb.tables,async()=>{
-    const [companies,locations,catalog,sessions,counts,auditLog,exports,meta,evidence]=await Promise.all([fieldDb.companies.toArray(),fieldDb.locations.toArray(),fieldDb.catalog.toArray(),fieldDb.sessions.toArray(),fieldDb.counts.toArray(),fieldDb.auditLog.toArray(),fieldDb.exports.toArray(),fieldDb.meta.toArray(),fieldDb.evidence.toArray()]);
-    return {companies,locations,catalog,sessions,counts,auditLog,exports,meta:meta.filter(r=>r.id==='legacy-v1'),evidence};
+    const [companies,locations,catalog,sessions,counts,auditLog,exports,meta,evidence,audio]=await Promise.all([fieldDb.companies.toArray(),fieldDb.locations.toArray(),fieldDb.catalog.toArray(),fieldDb.sessions.toArray(),fieldDb.counts.toArray(),fieldDb.auditLog.toArray(),fieldDb.exports.toArray(),fieldDb.meta.toArray(),fieldDb.evidence.toArray(),fieldDb.audio.toArray()]);
+    return {companies,locations,catalog,sessions,counts,auditLog,exports,meta:meta.filter(r=>r.id==='legacy-v1'),evidence,audio};
   });
-  const {evidence,...rows}=snapshot;
-  return validateFieldBackup({...rows,photos:await Promise.all(evidence.map(serializePhoto))});
+  const {evidence,audio,...rows}=snapshot;
+  return validateFieldBackup({...rows,photos:await Promise.all(evidence.map(serializePhoto)),audio:await Promise.all(audio.map(serializeAudio))});
 }
 export async function createFieldBackup(){return packBackup('jard-field-backup',await captureFieldBackup());}
 export async function parseFieldBackup(text:string){return validateFieldBackup(await unpackBackup(text,'jard-field-backup'));}
@@ -60,6 +63,7 @@ function canonical(value:unknown):string{
 export async function restoreFieldBackup(backup:FieldBackup,mode:'merge'|'replace'='merge'){
   const b=validateFieldBackup(backup);
   const evidence=b.photos.map(p=>({id:p.id,countId:p.countId,at:p.at,blob:new Blob([decodePhoto(p.data).buffer as ArrayBuffer],{type:p.mime})}));
+  const recordings=b.audio.map(a=>({id:a.id,countId:a.countId,at:a.at,blob:new Blob([decodePhoto(a.data).buffer as ArrayBuffer],{type:a.mime})}));
   // Compare existing photo bytes inside the transaction using Dexie.waitFor.
   await fieldDb.transaction('rw',fieldDb.tables,async()=>{
     if(mode==='replace')for(const table of fieldDb.tables)await table.clear();
@@ -73,9 +77,9 @@ export async function restoreFieldBackup(backup:FieldBackup,mode:'merge'|'replac
     await merge(fieldDb.sessions,b.sessions);await merge(fieldDb.counts,b.counts);await merge(fieldDb.auditLog,b.auditLog);await merge(fieldDb.exports,b.exports);
     // Migration marker is operational metadata, not a user record; always prevent legacy reimport after restore.
     if(!await fieldDb.meta.get('legacy-v1'))await fieldDb.meta.put(b.meta[0]??{id:'legacy-v1',value:new Date().toISOString()});
-    for(const p of evidence){const old=await fieldDb.evidence.get(p.id);if(!old){await fieldDb.evidence.add(p);continue;}
+    for(const [table,records] of [[fieldDb.evidence,evidence],[fieldDb.audio,recordings]] as const)for(const p of records){const old=await table.get(p.id);if(!old){await table.add(p);continue;}
       const same=old.countId===p.countId&&old.at===p.at&&old.blob.type===p.blob.type&&old.blob.size===p.blob.size&&await Dexie.waitFor(Promise.all([old.blob.arrayBuffer(),p.blob.arrayBuffer()]).then(([a,b])=>new Uint8Array(a).every((v,i)=>v===new Uint8Array(b)[i])));
-      if(!same)throw new Error('Existing photo conflict: '+p.id);
+      if(!same)throw new Error('Existing evidence conflict: '+p.id);
     }
   });
 }
