@@ -17,7 +17,7 @@ export function accountingWorkbook(session: AccountingSession, lang: 'ar' | 'en'
   addSheet(w, 'Metrics', [{ bookRecords: metrics.book, fieldRecords: metrics.physical, matched: metrics.matched, shortageCases: metrics.shortage, surplusCases: metrics.surplus, uncounted: metrics.uncounted, pending: metrics.pending, unvaluedDifferences: metrics.unvalued }, ...Array.from(metrics.financial, ([currency, values]) => ({ currency, shortageValue: values.shortage, surplusValue: values.surplus, netDifference: values.surplus - values.shortage }))]);
   addSheet(w, 'Review log', session.reviews.map(r => ({ ...r, at: new Date(r.at).toISOString() })));
   addSheet(w, 'Final minutes', [{ company: session.companyName, session: session.name, status: session.status, committee: session.fields.map(b => b.session.committee).join(' / '), inventoryOwners: session.fields.map(b => b.session.owner).join(' / '), notes: session.reviews.filter(r => r.action === 'approved').map(r => r.reason).join(' / '), signatures: '' }]);
-  addSheet(w, 'Field evidence', fieldRows(session).map(f => ({ id: f.id, description: f.item.name, note: f.notes, fieldDescription: f.fieldDescription })));
+  addSheet(w, 'Field evidence', fieldRows(session).map(f => ({ id: f.id, description: f.item.name, note: f.notes, fieldDescription: f.fieldDescription, photoCount: session.fields.flatMap(b => b.photos ?? []).filter(p => p.countId === f.id).length })));
   return w;
 }
 export function exportAccounting(session: AccountingSession, lang: 'ar' | 'en') { XLSX.writeFile(accountingWorkbook(session, lang), `jard-reconciliation-${session.id}.xlsx`); }
