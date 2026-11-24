@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'adb logcat -d -t 1500 > android-smoke-logcat.txt || true; adb shell dumpsys print > android-smoke-print.txt || true; adb shell uiautomator dump /sdcard/jard-window.xml >/dev/null 2>&1 && adb shell cat /sdcard/jard-window.xml > android-smoke-window.txt || true' EXIT
 adb install -r JARD-0.17.0-debug.apk
 adb install -r app-debug-androidTest.apk
 adb shell pm clear com.jard.inventory

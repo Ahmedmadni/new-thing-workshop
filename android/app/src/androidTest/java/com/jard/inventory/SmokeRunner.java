@@ -159,26 +159,37 @@ public final class SmokeRunner extends Instrumentation {
   waitFor(w,contains("JARD Smoke Reconciliation"),"Restored accounting reconciliation");
   clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);click(w,"قفل");
  }
- private android.view.accessibility.AccessibilityNodeInfo printControl(String id,String text)throws Exception{
-  long end=SystemClock.elapsedRealtime()+45000;
-  while(SystemClock.elapsedRealtime()<end){
-   android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
-   if(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().contains("printspooler")){
-    java.util.List<android.view.accessibility.AccessibilityNodeInfo> nodes=root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id);
-    for(android.view.accessibility.AccessibilityNodeInfo node:nodes)if(node.isEnabled()&&node.isVisibleToUser())return node;
-    android.view.accessibility.AccessibilityNodeInfo node=findNative(root,text);if(node!=null)return node;
-   }
-   SystemClock.sleep(300);
+ private String windowSummary(android.view.accessibility.AccessibilityNodeInfo n,int depth){
+  if(n==null||depth>7)return "";
+  StringBuilder b=new StringBuilder();
+  if(n.isVisibleToUser())b.append(n.getPackageName()).append(" ").append(n.getViewIdResourceName()).append(" ").append(n.getText()).append(" ").append(n.getContentDescription()).append(" enabled=").append(n.isEnabled()).append("; ");
+  for(int i=0;i<n.getChildCount()&&b.length()<6500;i++)b.append(windowSummary(n.getChild(i),depth+1));
+  return b.toString();
+ }
+ private android.view.accessibility.AccessibilityNodeInfo findPrintSave(android.view.accessibility.AccessibilityNodeInfo root){
+  if(root==null||root.getPackageName()==null||!root.getPackageName().toString().contains("printspooler"))return null;
+  for(String id:new String[]{"print_button","save_button","action_button"}){
+   for(android.view.accessibility.AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id))if(n.isEnabled()&&n.isVisibleToUser())return n;
   }
-  throw new AssertionError("Print dialog control not found: "+text);
+  for(String label:new String[]{"Save","Save as PDF","Save to PDF","Print","حفظ","حفظ بتنسيق PDF"}){
+   android.view.accessibility.AccessibilityNodeInfo n=findNative(root,label);
+   if(n!=null&&n.isClickable()&&n.isEnabled())return n;
+  }
+  return null;
  }
  private void savePdf(String filename)throws Exception{
-  // Android Print Framework's built-in Save as PDF destination, not an HTML mock.
-  android.view.accessibility.AccessibilityNodeInfo save=printControl("print_button","Save");
+  long end=SystemClock.elapsedRealtime()+60000;
+  android.view.accessibility.AccessibilityNodeInfo save=null;
+  while(SystemClock.elapsedRealtime()<end){
+   android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+   save=findPrintSave(root);if(save!=null)break;
+   SystemClock.sleep(400);
+  }
+  if(save==null)throw new AssertionError("Print dialog Save control not found: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
   nativeClick(save);
-  android.view.accessibility.AccessibilityNodeInfo name=awaitNative("title", "JARD.pdf");
+  android.view.accessibility.AccessibilityNodeInfo name=awaitNative("title","JARD.pdf");
   Bundle args=new Bundle();args.putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,filename);
-  if(!name.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))throw new AssertionError("Unable to name PDF output");
+  if(!name.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))throw new AssertionError("Unable to name PDF output: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
   saveDocument();
  }
  private void pdfAcceptance(WebView w)throws Exception{
