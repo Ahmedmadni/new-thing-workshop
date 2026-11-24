@@ -92,7 +92,7 @@ const bundle = (): FieldBundle => ({
   exportId: "export",
   exportedAt: "2026-11-24T10:00:00Z",
   company: { id: "company", name: "شركة الاختبار" },
-  session: session(),
+  session: {...session(),status:'delivered'},
   catalog: [item()],
   counts: [count()],
   locations: [{ id: "A", companyId: "company", name: "A", type: "warehouse" }],

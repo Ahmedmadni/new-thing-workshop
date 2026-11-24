@@ -1,5 +1,5 @@
 export const MAX_BACKUP_BYTES=160*1024*1024;
-export type BackupKind='jard-field-backup'|'jard-vault-backup';
+export type BackupKind='jard-field-backup'|'jard-vault-backup'|'jard-team-assignment';
 async function digest(payload:string){
   const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(payload));
   return Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');

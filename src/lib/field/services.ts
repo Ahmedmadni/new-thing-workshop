@@ -1,5 +1,6 @@
 import { fieldDb, fieldLog, uid } from './db';
 import { internalConflict } from './barcode';
+import {expandScope,scopeOverlap,typeOverlap} from './scope';
 import { checkPhoto, MAX_PHOTOS_PER_COUNT, MAX_SESSION_PHOTO_BYTES } from './photos';
 import { activeCounts, sanitizeCatalog, validateCount, type CatalogItem, type FieldSession, type FieldCount, type FieldStatus } from './model';
 export async function importCatalog(rows: Record<string, unknown>[], companyId: string, kind: 'inventory' | 'asset') {
@@ -23,11 +24,21 @@ export async function importCatalog(rows: Record<string, unknown>[], companyId: 
   return { imported: accepted.length, errors, conflicts };
   });
 }
-export async function createFieldSession(input: Omit<FieldSession, 'id' | 'createdAt' | 'catalog' | 'revision' | 'catalogVersion'>, useCatalog: boolean) {
+export async function createFieldSession(input: Omit<FieldSession, 'id' | 'createdAt' | 'catalog' | 'revision' | 'catalogVersion'>, useCatalog: boolean, teamAssignment=false) {
   const all = useCatalog ? await fieldDb.catalog.where('companyId').equals(input.companyId).toArray() : [];
   const catalog = all.filter(i => input.type === 'mixed' || (input.type === 'inventory' ? i.kind === 'inventory' : i.kind === 'asset'));
   const session: FieldSession = { ...input, id: uid(), createdAt: Date.now(), catalog, catalogVersion: uid(), revision: 1 };
-  await fieldDb.transaction('rw', fieldDb.sessions, fieldDb.auditLog, async () => { await fieldDb.sessions.add(session); await fieldLog(session.id, 'created'); });
+  await fieldDb.transaction('rw', fieldDb.sessions, fieldDb.auditLog, fieldDb.locations, async () => {
+    if(teamAssignment){
+      if(!session.owner.trim()||!session.locationIds.length||session.status!=='draft')throw new Error('Team assignment requires owner, locations and draft status');
+      const locations=await fieldDb.locations.where('companyId').equals(session.companyId).toArray();
+      if(session.locationIds.some(id=>!locations.some(l=>l.id===id)))throw new Error('Unknown team location');
+      session.locationIds=expandScope(session.locationIds,locations);
+      const others=await fieldDb.sessions.where('companyId').equals(session.companyId).toArray();
+      if(others.some(s=>s.date===session.date&&s.status!=='archived'&&typeOverlap(s.type,session.type)&&scopeOverlap(s.locationIds,session.locationIds,locations)))throw new Error('Overlapping team scope / نطاق جرد متداخل');
+    }
+    await fieldDb.sessions.add(session); await fieldLog(session.id, teamAssignment?'team-assigned':'created');
+  });
   return session.id;
 }
 export async function recordCount(sessionId: string, item: CatalogItem, input: Omit<FieldCount, 'id' | 'sessionId' | 'item' | 'at'>, photos: Blob[] = []) {
@@ -37,6 +48,9 @@ export async function recordCount(sessionId: string, item: CatalogItem, input: O
     const session = await fieldDb.sessions.get(sessionId);
     if (!session) throw new Error('الجلسة غير موجودة / Missing session');
     const events = await fieldDb.counts.where('sessionId').equals(sessionId).toArray();
+    if(item.companyId!==session.companyId)throw new Error('Cross-company count');
+    if(session.locationIds.length&&!session.locationIds.includes(input.locationId))throw new Error('Count outside assigned scope / الموقع خارج نطاق الجرد');
+    if(session.type!=='mixed'&&item.kind!==(session.type==='inventory'?'inventory':'asset'))throw new Error('Item outside audit type');
     validateCount(session, item, input.qty, events, input.recountOf);
     if (photos.length) {
       const old = events.length ? await fieldDb.evidence.where('countId').anyOf(events.map(e => e.id)).toArray() : [];
