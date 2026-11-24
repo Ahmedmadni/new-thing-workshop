@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Retain Android audio/camera diagnostics even when instrumentation fails.
+trap 'adb logcat -d -t 4000 > android-smoke-logcat.txt 2>&1 || true; adb shell dumpsys media.audio_flinger > android-smoke-audio-flinger.txt 2>&1 || true; adb shell dumpsys audio > android-smoke-audio.txt 2>&1 || true' EXIT
+adb emu avd hostmicon
+adb shell dumpsys sensor_privacy > android-smoke-sensor-privacy.txt
 adb install -r JARD-0.17.0-debug.apk
 adb install -r app-debug-androidTest.apk
 adb shell pm clear com.jard.inventory
