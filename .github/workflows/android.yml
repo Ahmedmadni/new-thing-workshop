@@ -38,14 +38,14 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK"
           unzip -l "$APK" | grep 'assets/web/android.html'
-          cp "$APK" JARD-0.16.0-debug.apk
-          sha256sum JARD-0.16.0-debug.apk > JARD-0.16.0-debug.sha256
+          cp "$APK" JARD-0.17.0-debug.apk
+          sha256sum JARD-0.17.0-debug.apk > JARD-0.17.0-debug.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: JARD-Android-debug
           path: |
-            JARD-0.16.0-debug.apk
-            JARD-0.16.0-debug.sha256
+            JARD-0.17.0-debug.apk
+            JARD-0.17.0-debug.sha256
           if-no-files-found: error
       - name: Upload emulator test APK
         uses: actions/upload-artifact@v4

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-adb install -r JARD-0.16.0-debug.apk
+adb install -r JARD-0.17.0-debug.apk
 adb install -r app-debug-androidTest.apk
 adb shell pm clear com.jard.inventory
 adb shell cmd connectivity airplane-mode enable
@@ -18,5 +18,8 @@ run_phase() {
 run_phase create
 adb shell am force-stop com.jard.inventory
 run_phase verify
+adb shell am force-stop com.jard.inventory
+run_phase files
+python3 scripts/check-android-exports.py
 adb shell am force-stop com.jard.inventory
 adb logcat -d -t 1000 > android-smoke-logcat.txt
