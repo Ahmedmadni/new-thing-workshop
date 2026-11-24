@@ -13,3 +13,5 @@
 
 ## 0.17.0 — Native file acceptance
 - A third emulator phase requests actual Android document creation, selects Downloads when the drawer is available and saves JARD, field Excel, accounting Excel, field backup and encrypted vault backup. A separate Python verifier reads the actual bytes via adb and checks ZIP hashes, quantity, variance, leading zeros, separation of book fields and backup envelope checksums. This is not an actual restore or print-to-PDF test. Physical cameras, system variants, stable signing and upgrade remain outstanding.
+
+- Android DocumentsUI may append `.json` to a custom backup extension because the underlying MIME is JSON. Verification accepts the original extension or the observed `.json` suffix, while validating the envelope kind and checksum. Native test clicks use visible enabled controls and a touch fallback; the test remains fail-closed on actual missing or corrupt output.
