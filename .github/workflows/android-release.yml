@@ -27,7 +27,7 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          for workflow in quality.yml android.yml; do
+          for workflow in quality.yml android.yml android-upgrade.yml; do
             count=$(gh api --method GET "repos/$REPO/actions/workflows/$workflow/runs" -f head_sha="$SHA" -f event=push -f status=success --jq '[.workflow_runs[] | select(.head_branch == "main" and .conclusion == "success")] | length')
             test "$count" -gt 0 || { echo "Missing successful main checks: $workflow"; exit 1; }
           done
