@@ -6,7 +6,7 @@ import {
   accountingMetrics,
   balances,
   fieldRows,
-  suggestMatches,
+  refreshMatches,
   parseBalances,
   importField,
   reviewMatch,
@@ -317,14 +317,11 @@ export function AccountingWorkspace({
               disabled={locked || busy || !fields.length || !books.length}
               onClick={() =>
                 void act(async () => {
-                  const next = suggestMatches(fields, books);
-                  const existing = session.matches.filter(
-                    (m) => m.state === "manual" || (m.approved && m.state === "unmatched_field"),
-                  );
-                  const reviewedIds = new Set(existing.flatMap((m) => m.fieldIds ?? [m.fieldId]));
+                  const next = refreshMatches(session);
                   await save({
                     ...session,
-                    matches: [...next.filter((m) => !reviewedIds.has(m.fieldId)), ...existing],
+                    matches: next,
+                    movementsReviewed: false,
                     reviews: [
                       ...session.reviews,
                       {

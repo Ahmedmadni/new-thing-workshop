@@ -34,6 +34,7 @@ import {
   parseBalances,
   discrepancy,
   suggestMatches,
+  refreshMatches,
   importField,
   reviewMatch,
   mergeCounts,
@@ -383,6 +384,33 @@ describe("Phase 02 business rules", () => {
     a.matches = suggestMatches(fieldRowsForTest(a), [book()]);
     const merged = mergeCounts(a, "book", "تمت مراجعة عدم التداخل");
     expect(accountingRows(merged)[0]?.diff).toBe(1);
+  });
+  it("does not approve a rerun match against a manually reserved balance", () => {
+    const a = accounting();
+    const b = a.fields[0]!;
+    b.counts.push({ ...count(2), id: "second" });
+    a.matches = [{ fieldId: "count", bookId: "book", state: "manual", reason: "reviewed", approved: true }];
+    const next = refreshMatches(a);
+    expect(next.find(m => m.fieldId === "count")?.approved).toBe(true);
+    expect(next.find(m => m.fieldId === "second")).toMatchObject({ state: "duplicate", approved: false });
+    expect(() => approveAccounting({ ...a, matches: next }, "review")).toThrow(/Pending/);
+  });
+  it("blocks duplicate approved balance matches and suppresses their financial values", () => {
+    const a = accounting();
+    a.fields[0]!.counts.push({ ...count(2), id: "second" });
+    a.matches.push({ fieldId: "second", bookId: "book", state: "exact", reason: "code", approved: true });
+    expect(accountingRows(a).every(r => r.value === null)).toBe(true);
+    expect(() => approveAccounting(a, "review")).toThrow(/Duplicate matches/);
+  });
+  it("undoing a consolidated match restores separate pending counts", () => {
+    const a = accounting();
+    a.fields[0]!.counts.push({ ...count(4), id: "second" });
+    a.matches = suggestMatches(fieldRowsForTest(a), [book()]);
+    const merged = mergeCounts(a, "book", "reviewed");
+    expect(() => reviewMatch(merged, "count", "book", "review")).toThrow(/Undo consolidation/);
+    const undone = reviewMatch(merged, "count", "book", "undo", "reject");
+    expect(undone.matches.map(m => m.fieldId).sort()).toEqual(["count", "second"]);
+    expect(undone.matches.every(m => !m.approved)).toBe(true);
   });
   it("exports accounting report values and review sheets", () => {
     const w = accountingWorkbook(accounting());

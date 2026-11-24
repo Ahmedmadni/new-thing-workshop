@@ -28,6 +28,31 @@ export function suggestMatches(fields: FieldCount[], books: BookBalance[]): Matc
   const used = new Map<string, number>(); for (const m of matches) if (m.bookId) used.set(m.bookId, (used.get(m.bookId) ?? 0) + 1);
   return matches.map(m => m.bookId && (used.get(m.bookId) ?? 0) > 1 ? { ...m, state: 'duplicate', approved: false, reason: 'Multiple field counts target one balance — scope review required' } : m);
 }
+/** Preserve reviewed decisions, but never approve another count against a reserved balance. */
+export function refreshMatches(session: AccountingSession): Match[] {
+  const existing = session.matches.filter(m => m.state === 'manual' || (m.approved && m.state === 'unmatched_field'));
+  const reviewed = new Set(existing.flatMap(m => m.fieldIds ?? [m.fieldId]));
+  const reserved = new Set(existing.filter(m => m.approved && m.bookId).map(m => m.bookId));
+  return [...suggestMatches(fieldRows(session), balances(session)).filter(m => !reviewed.has(m.fieldId)).map(m =>
+    reserved.has(m.bookId) ? { ...m, state: 'duplicate' as const, approved: false, reason: 'Balance reserved by a reviewed match' } : m), ...existing];
+}
+/** Validate ownership of each field event and book balance before calculating or approving. */
+function conflictingMatches(matches: Match[]): Set<Match> {
+  const fields = new Map<string, Match[]>();
+  const books = new Map<string, Match[]>();
+  const conflicts = new Set<Match>();
+  const add = (map: Map<string, Match[]>, id: string, m: Match) => {
+    const list = map.get(id) ?? [];
+    list.push(m);
+    map.set(id, list);
+  };
+  for (const m of matches) {
+    for (const id of m.fieldIds ?? [m.fieldId]) add(fields, id, m);
+    if (m.approved && m.bookId) add(books, m.bookId, m);
+  }
+  for (const list of [...fields.values(), ...books.values()]) if (list.length > 1) for (const m of list) conflicts.add(m);
+  return conflicts;
+}
 export function parseBalances(rows: Record<string, unknown>[]): BookBalance[] {
   const str = (r: Record<string, unknown>, k: string) => String(r[k] ?? '').trim();
   const number = (r: Record<string, unknown>, k: string): number | null => { const s = str(r, k); if (!s) return null; const n = Number(s.replace(/,/g, '')); if (!Number.isFinite(n)) throw new Error(`Invalid number: ${k}`); return n; };
@@ -42,6 +67,8 @@ export function importField(session: AccountingSession, bundle: AccountingSessio
   if (bundle.company.id !== session.companyId) throw new Error('الشركة لا تطابق شركة العملية / Company mismatch');
   if (session.fields.some(b => b.session.id === bundle.session.id && b.session.revision === bundle.session.revision)) throw new Error('تم استيراد الجلسة والإصدار بالفعل / Duplicate session/revision');
   if (session.fields.some(b => b.session.id === bundle.session.id || (b.session.catalogVersion === bundle.session.catalogVersion && b.session.catalogVersion))) throw new Error('إصدار بديل أو نطاق متداخل — يلزم استبدال المصدر بعد المراجعة / Overlapping session/version');
+  const importedIds = new Set(session.fields.flatMap(b => b.counts.map(c => c.id)));
+  if (bundle.counts.some(c => importedIds.has(c.id))) throw new Error('معرف عد مكرر بين الجلسات / Duplicate count ID across sessions');
   const overlap = session.fields.some(b => b.session.date === bundle.session.date && (!b.session.locationIds.length || !bundle.session.locationIds.length || b.session.locationIds.some(id => bundle.session.locationIds.includes(id))));
   if (overlap) throw new Error('نطاق الجرد متداخل أو غير محدد؛ لم يتم دمج النتائج / Overlapping or unspecified scope');
   return { ...session, fields: [...session.fields, bundle], matches: [], movementsReviewed: false };
@@ -62,8 +89,18 @@ export const matchLabels: Record<string, [string, string]> = {
 };
 export function accountingRows(session: AccountingSession) {
   const fields = fieldRows(session); const books = balances(session);
-  const rows = session.matches.map(m => { const members = fields.filter(f => (m.fieldIds ?? [m.fieldId]).includes(f.id)); const first = members[0]; const f = first ? { ...first, qty: members.reduce((sum, c) => sum + c.qty, 0) } : undefined; const b = books.find(b => b.id === m.bookId); return { match: m, field: f, book: b, ...discrepancy(f, b, m.approved) }; });
-  const matchedBook = new Set(session.matches.filter(m => m.approved).map(m => m.bookId));
+  const conflicts = conflictingMatches(session.matches);
+  const rows = session.matches.map(m => {
+    const ids = m.fieldIds ?? [m.fieldId];
+    const members = fields.filter(f => ids.includes(f.id));
+    const first = members[0];
+    const f = first ? { ...first, qty: members.reduce((sum, c) => sum + c.qty, 0), needsReview: members.some(c => c.needsReview) } : undefined;
+    const b = books.find(b => b.id === m.bookId);
+    const valid = !!f && members.length === ids.length && !conflicts.has(m) &&
+      (!m.bookId || (!!b && members.every(c => c.item.kind === b.kind && (!c.unit || !b.unit || c.unit === b.unit)) && (b.kind !== 'asset' || members.length === 1)));
+    return { match: m, field: f, book: b, ...(valid ? discrepancy(f, b, m.approved) : { state: 'pending', diff: null, value: null }) };
+  });
+  const matchedBook = new Set(session.matches.filter(m => m.approved && !conflicts.has(m)).map(m => m.bookId));
   for (const b of books) if (!matchedBook.has(b.id)) rows.push({ match: { fieldId: '', bookId: b.id, state: 'unmatched_book', reason: '', approved: false }, field: undefined, book: b, ...discrepancy(undefined, b, false) });
   return rows;
 }
@@ -73,7 +110,13 @@ export function reviewMatch(session: AccountingSession, fieldId: string, bookId:
   const f = fieldRows(session).find(f => f.id === fieldId); const b = balances(session).find(b => b.id === bookId);
   if (!f || (action === 'confirm' && !b)) throw new Error('سجل غير صالح / Invalid record');
   if (action === 'confirm' && b && (b.kind !== f.item.kind || (b.unit && f.unit && b.unit !== f.unit))) throw new Error('اختلاف النوع أو الوحدة؛ لا يمكن الاعتماد / Kind or unit conflict');
-  if (action === 'confirm' && session.matches.some(m => m.fieldId !== fieldId && m.approved && m.bookId === bookId)) throw new Error('الرصيد مرتبط بعد آخر؛ راجع تجميع نطاق العد أولًا / Balance already matched');
+  const prior = session.matches.find(m => (m.fieldIds ?? [m.fieldId]).includes(fieldId));
+  if (prior?.fieldIds && prior.fieldIds.length > 1) {
+    if (action !== 'reject') throw new Error('ألغ التجميع أولًا / Undo consolidation first');
+    const split: Match[] = prior.fieldIds.map(id => ({ fieldId: id, bookId: prior.bookId, state: 'duplicate', reason: reason.trim(), approved: false }));
+    return { ...session, matches: [...session.matches.filter(m => m !== prior), ...split], reviews: [...session.reviews, { at: Date.now(), action: 'undo-consolidation', fieldId, bookId: prior.bookId, reason: reason.trim() }] };
+  }
+  if (action === 'confirm' && session.matches.some(m => !(m.fieldIds ?? [m.fieldId]).includes(fieldId) && m.approved && m.bookId === bookId)) throw new Error('الرصيد مرتبط بعد آخر؛ راجع تجميع نطاق العد أولًا / Balance already matched');
   const match: Match = { fieldId, bookId: action === 'confirm' ? bookId : '', state: action === 'confirm' ? 'manual' : action === 'discovered' ? 'unmatched_field' : 'pending', reason: reason.trim(), approved: action !== 'reject' };
   return { ...session, matches: [...session.matches.filter(m => m.fieldId !== fieldId), match], reviews: [...session.reviews, { at: Date.now(), action, fieldId, bookId, reason: reason.trim() }] };
 }
@@ -81,7 +124,7 @@ export function mergeCounts(session: AccountingSession, bookId: string, reason: 
   if (session.status !== 'review' || !reason.trim()) throw new Error('سبب مراجعة النطاق مطلوب / Scope review reason required');
   const matches = session.matches.filter(m => m.bookId === bookId); const ids = matches.flatMap(m => m.fieldIds ?? [m.fieldId]);
   const fields = fieldRows(session).filter(f => ids.includes(f.id)); const b = balances(session).find(b => b.id === bookId); const first = fields[0];
-  if (!b || !first || fields.length < 2 || b.kind === 'asset' || fields.some(f => f.item.kind !== b.kind || f.unit !== b.unit || f.needsReview)) throw new Error('التجميع غير صالح؛ راجع الوحدة والنوع والعد / Invalid count consolidation');
+  if (!b || !first || fields.length < 2 || new Set(ids).size !== ids.length || fields.length !== ids.length || b.kind === 'asset' || fields.some(f => f.item.kind !== b.kind || f.unit !== b.unit || f.needsReview)) throw new Error('التجميع غير صالح؛ راجع الوحدة والنوع والعد / Invalid count consolidation');
   return { ...session, matches: [...session.matches.filter(m => m.bookId !== bookId), { fieldId: first.id, fieldIds: ids, bookId, state: 'manual', reason, approved: true }], reviews: [...session.reviews, { at: Date.now(), action: 'scope-consolidation', fieldId: ids.join(','), bookId, reason }] };
 }
 export function datesDiffer(session: AccountingSession) {
@@ -90,6 +133,7 @@ export function datesDiffer(session: AccountingSession) {
 export function approveAccounting(session: AccountingSession, reason: string): AccountingSession {
   if (session.status !== 'review' || !reason.trim() || !session.fields.length || !session.snapshots.length) throw new Error('البيانات وسبب الاعتماد مطلوبان / Data and approval reason required');
   const covered = new Set(session.matches.flatMap(m => m.fieldIds ?? [m.fieldId]));
+  if (conflictingMatches(session.matches).size) throw new Error('توجد مطابقات مكررة / Duplicate matches require review');
   if (fieldRows(session).some(f => !covered.has(f.id)) || session.matches.some(m => !m.approved) || accountingRows(session).some(r => r.state === 'pending' || r.state === 'unit_conflict')) throw new Error('توجد حالات معلقة يجب مراجعتها / Pending records require review');
   if (datesDiffer(session) && !session.movementsReviewed) throw new Error('راجع الحركات بين تاريخ الرصيد والعد / Review intervening movements');
   return { ...session, status: 'approved', reviews: [...session.reviews, { at: Date.now(), action: 'approved', fieldId: '', bookId: '', reason }] };
