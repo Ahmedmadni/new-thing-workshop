@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
   if(request==PICK&&chooser!=null){ValueCallback<Uri[]> cb=chooser;chooser=null;cb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));}
   if(request==SAVE){Export ex; synchronized(this){ex=pending;}if(ex==null)return;if(result!=RESULT_OK||data==null||data.getData()==null){complete(ex,false,"Save cancelled");return;}Uri uri=data.getData();new Thread(()->{try(InputStream in=new FileInputStream(ex.file);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException();byte[] buffer=new byte[65536];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);out.flush();}catch(Exception e){complete(ex,false,"File write failed");return;}complete(ex,true,"Saved");}).start();}
  }
- @Override protected void onPause(){if(web!=null)web.evaluateJavascript("window.dispatchEvent(new Event('jard-background'))",null);super.onPause();}
+ @Override protected void onStop(){if(web!=null)web.evaluateJavascript("window.dispatchEvent(new Event('jard-background'))",null);super.onStop();}
  @Override public void onBackPressed(){if(web.canGoBack())web.goBack();else super.onBackPressed();}
  @Override protected void onDestroy(){if(chooser!=null)chooser.onReceiveValue(null);if(media!=null)media.deny();if(web!=null){web.removeJavascriptInterface("JardAndroid");web.destroy();web=null;}super.onDestroy();}
 }
