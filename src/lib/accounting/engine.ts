@@ -5,16 +5,30 @@ import type { AccountingSession, BookBalance, Match, BookDisposition } from './m
 import type { FieldCount } from '../field/model';
 export function normalizeName(v: string) { return v.normalize('NFKC').toLocaleLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); }
 export function balances(session: AccountingSession) { return session.snapshots.flatMap(s => s.rows); }
-export function fieldRows(session: AccountingSession) { return session.fields.flatMap(b => activeCounts(b.counts).map(c => ({ ...c, locationId: b.locations.find(l => l.id === c.locationId)?.name ?? c.locationId }))); }
+export function fieldRows(session: AccountingSession) { return session.fields.flatMap(b => {const locations=new Map(b.locations.map(l=>[l.id,l.name]));return activeCounts(b.counts).map(c=>({...c,locationId:locations.get(c.locationId)??c.locationId}));}); }
+// Keep at most two distinct row positions per identifier: enough to detect ambiguity
+// without materializing every duplicate candidate for every field record.
+function bookIndex(books:BookBalance[]){
+ const index=new Map<string,number[]>();
+ const key=(kind:string,property:string,value:string)=>JSON.stringify([kind,property,value]);
+ const properties=['id','code','assetNumber','barcode','serial','name'] as const;
+ books.forEach((b,i)=>{for(const p of properties){const value=p==='name'?normalizeName(b.name):b[p];if(!value&&p!=='name')continue;const k=key(b.kind,p,value),list=index.get(k)??[];if(list.length<2){list.push(i);index.set(k,list);}}});
+ return (kind:string,queries:[string,string][])=>{
+  const found=new Set<number>();
+  for(const [p,value] of queries){if(!value&&p!=='name')continue;for(const i of index.get(key(kind,p,value))??[]){found.add(i);if(found.size===2)return [...found].map(i=>books[i]!);}}
+  return [...found].map(i=>books[i]!);
+ };
+}
 export function suggestMatches(fields: FieldCount[], books: BookBalance[]): Match[] {
+  const lookup=bookIndex(books);
   const matches = fields.map(f => {
     const i = f.item;
-    const rules: [string, (b: BookBalance) => boolean][] = [
-      ['original ID', b => b.id === i.id], ['code/asset number', b => !!(i.code && b.code === i.code) || !!(i.assetNumber && b.assetNumber === i.assetNumber)],
-      ['barcode', b => !!b.barcode && i.barcodes.includes(b.barcode)], ['serial', b => !!i.serial && b.serial === i.serial],
+    const rules:[string,[string,string][]][]=[
+      ['original ID',[['id',i.id]]],['code/asset number',[['code',i.code],['assetNumber',i.assetNumber]]],
+      ['barcode',i.barcodes.map(b=>['barcode',b])],['serial',[['serial',i.serial]]],
     ];
-    for (const [reason, test] of rules) {
-      const candidates = books.filter(b => b.kind === i.kind && test(b));
+    for (const [reason,queries] of rules) {
+      const candidates=lookup(i.kind,queries);
       if (!candidates.length) continue;
       if (candidates.length > 1) return { fieldId: f.id, bookId: '', state: 'ambiguous' as const, reason, approved: false };
       const b = candidates[0]; if (!b) continue;
@@ -23,7 +37,7 @@ export function suggestMatches(fields: FieldCount[], books: BookBalance[]): Matc
       if (f.needsReview) return { fieldId: f.id, bookId: b.id, state: 'pending' as const, reason: 'Field count needs review', approved: false };
       return { fieldId: f.id, bookId: b.id, state: 'exact' as const, reason, approved: true };
     }
-    const names = books.filter(b => b.kind === i.kind && normalizeName(b.name) === normalizeName(i.name));
+    const names=lookup(i.kind,[['name',normalizeName(i.name)]]);
     return { fieldId: f.id, bookId: names.length === 1 ? names[0]?.id ?? '' : '', state: names.length ? 'suggested' as const : 'unmatched_field' as const, reason: names.length ? 'name only — review required' : 'No identifier match', approved: false };
   });
   // Multiple field events to one balance may overlap; never sum silently.
@@ -99,13 +113,17 @@ export const matchLabels: Record<string, [string, string]> = {
 export function accountingRows(session: AccountingSession) {
   const fields = fieldRows(session); const books = balances(session);
   const conflicts = conflictingMatches(session.matches);
+  const fieldIndex=new Map(fields.map((f,i)=>[f.id,{f,i}]));
+  const bookIndex=new Map(books.map(b=>[b.id,b]));
+  const duplicateBooks=new Set<string>(),seenBooks=new Set<string>();for(const b of books){if(seenBooks.has(b.id))duplicateBooks.add(b.id);seenBooks.add(b.id);}
+  const decisions=new Map((session.bookDispositions??[]).map(v=>[v.bookId,v]));
   const rows = session.matches.map(m => {
     const ids = m.fieldIds ?? [m.fieldId];
-    const members = fields.filter(f => ids.includes(f.id));
+    const members = [...new Set(ids)].flatMap(id=>{const v=fieldIndex.get(id);return v?[v]:[];}).sort((a,b)=>a.i-b.i).map(v=>v.f);
     const first = members[0];
     const f = first ? { ...first, qty: members.reduce((sum, c) => sum + c.qty, 0), needsReview: members.some(c => c.needsReview) } : undefined;
-    const b = books.find(b => b.id === m.bookId);
-    const valid = !!f && members.length === ids.length && !conflicts.has(m) &&
+    const b = bookIndex.get(m.bookId);
+    const valid = !!f && members.length === ids.length && !conflicts.has(m) && !duplicateBooks.has(m.bookId) &&
       (!m.bookId || (!!b && members.every(c => c.item.kind === b.kind) && (b.kind !== 'asset' || members.length === 1)));
     const calc=valid&&b?comparison(members,b,session.cutoff,m.basis,session.status!=='review'&&!m.basis):null;
     const comparable=calc&&!calc.error&&f&&b?discrepancy({...f,qty:calc.physicalConverted!,unit:b.unit},{...b,bookQty:calc.comparisonBookQty!},m.approved):null;
@@ -115,7 +133,8 @@ export function accountingRows(session: AccountingSession) {
   const matchedBook = new Set(session.matches.filter(m => m.approved && !conflicts.has(m)).map(m => m.bookId));
   for (const b of books) if (!matchedBook.has(b.id)) rows.push({ match: { fieldId: '', bookId: b.id, state: 'unmatched_book', reason: '', approved: false }, field: undefined, book: b, physicalConverted:null,comparisonBookQty:null,movementNet:null, ...discrepancy(undefined, b, false) });
   return rows.map(row=>{
-    const decision=(session.bookDispositions??[]).find(v=>v.bookId===row.book?.id);
+    const decision=decisions.get(row.book?.id??'');
+    if(row.book&&duplicateBooks.has(row.book.id))return {...row,state:'pending',diff:null,value:null};
     if(!decision||!['not_counted','asset_absence'].includes(row.state))return row;
     if(decision.decision==='missing'&&row.book?.kind==='asset'&&row.book.bookQty===1)return {...row,state:'missing',diff:-1,value:null,match:{...row.match,reason:decision.reason}};
     if(decision.decision==='deferred')return {...row,state:'deferred',diff:null,value:null,match:{...row.match,reason:decision.reason}};
@@ -133,13 +152,13 @@ export function reviewBookDisposition(session:AccountingSession,bookId:string,de
  const entry:BookDisposition={bookId,decision:decision==='clear'?'deferred':decision,reason:reason.trim(),reviewer:reviewer.trim(),at:Date.now()};
  return {...session,bookDispositions:[...(session.bookDispositions??[]).filter(v=>v.bookId!==bookId),...(decision==='clear'?[]:[entry])],reviews:[...session.reviews,{at:entry.at,action:'book-'+decision,fieldId:row.match.fieldId,bookId,reason:entry.reviewer+': '+entry.reason}]};
 }
-export function missingAssetValues(session:AccountingSession){
- const rows=accountingRows(session).filter(r=>r.state==='missing');const totals=new Map<string,number>();let unknown=0;
+export function missingAssetValues(session:AccountingSession,allRows=accountingRows(session)){
+ const rows=allRows.filter(r=>r.state==='missing');const totals=new Map<string,number>();let unknown=0;
  for(const row of rows){const b=row.book!;if(b.netValue===null||!Number.isFinite(b.netValue)||b.netValue<0){unknown++;continue;}const currency=b.currency||'Unspecified';totals.set(currency,(totals.get(currency)??0)+b.netValue);}
  return {count:rows.length,unknown,totals};
 }
-export function adjustmentProposals(session:AccountingSession){
- return accountingRows(session).filter(r=>['shortage','surplus','missing','discovered','deferred'].includes(r.state)).map(r=>({
+export function adjustmentProposals(session:AccountingSession,rows=accountingRows(session)){
+ return rows.filter(r=>['shortage','surplus','missing','discovered','deferred'].includes(r.state)).map(r=>({
    bookId:r.book?.id??'',fieldId:r.match.fieldId,description:r.book?.name??r.field?.item.name??'',state:r.state,
    action:r.state==='missing'?'review-asset-derecognition':r.state==='discovered'?'investigate-ownership-and-recognition':r.state==='deferred'?'resolve-exception':r.book?.kind==='inventory'?'review-inventory-adjustment':'investigate-asset-quantity',
    quantity:r.diff,inventoryValue:r.book?.kind==='inventory'?r.value:null,assetNetBookValue:r.state==='missing'?r.book?.netValue??null:null,currency:r.book?.currency??'',reason:r.match.reason,reviewStatus:session.status,posting:'not-posted'
@@ -188,21 +207,25 @@ export function mergeCounts(session: AccountingSession, bookId: string, reason: 
   return { ...session, bookDispositions:[], movementsReviewed:false, matches: [...session.matches.filter(m => m.bookId !== bookId), { fieldId: first.id, fieldIds: ids, bookId, state: 'manual', reason, approved: true }], reviews: [...session.reviews, { at: Date.now(), action: 'scope-consolidation', fieldId: ids.join(','), bookId, reason }] };
 }
 export function datesDiffer(session: AccountingSession) {
-  return fieldRows(session).some(f => { const m = session.matches.find(m => (m.fieldIds ?? [m.fieldId]).includes(f.id)); const b = balances(session).find(b => b.id === m?.bookId); return !!b && (b.balanceDate || session.cutoff) !== new Date(f.at).toISOString().slice(0, 10); });
+  const books=new Map(balances(session).map(b=>[b.id,b]));const byField=new Map<string,Match>();
+  for(const m of session.matches)for(const id of m.fieldIds??[m.fieldId])if(!byField.has(id))byField.set(id,m);
+  return fieldRows(session).some(f=>{const b=books.get(byField.get(f.id)?.bookId??'');return !!b&&(b.balanceDate||session.cutoff)!==countDate(f);});
 }
 export function approveAccounting(session: AccountingSession, reason: string): AccountingSession {
   if (session.status !== 'review' || !reason.trim() || !session.fields.length || !session.snapshots.length) throw new Error('البيانات وسبب الاعتماد مطلوبان / Data and approval reason required');
   const covered = new Set(session.matches.flatMap(m => m.fieldIds ?? [m.fieldId]));
+  const books=balances(session);if(new Set(books.map(b=>b.id)).size!==books.length)throw Error('Duplicate book record IDs');
+  const rows=accountingRows(session);
   if (conflictingMatches(session.matches).size) throw new Error('توجد مطابقات مكررة / Duplicate matches require review');
-  if (fieldRows(session).some(f => !covered.has(f.id)) || session.matches.some(m => !m.approved) || accountingRows(session).some(r => r.state === 'pending' || r.state === 'unit_conflict')) throw new Error('توجد حالات معلقة يجب مراجعتها / Pending records require review');
-  if(accountingRows(session).some(r=>r.state==='not_counted'||r.state==='asset_absence'))throw new Error('Unreviewed book records: document missing or deferred status');
-  if(accountingRows(session).some(r=>r.state==='movement_pending'))throw new Error('Review intervening movements for each inventory match');
+  if (fieldRows(session).some(f => !covered.has(f.id)) || session.matches.some(m => !m.approved) || rows.some(r => r.state === 'pending' || r.state === 'unit_conflict')) throw new Error('توجد حالات معلقة يجب مراجعتها / Pending records require review');
+  if(rows.some(r=>r.state==='not_counted'||r.state==='asset_absence'))throw new Error('Unreviewed book records: document missing or deferred status');
+  if(rows.some(r=>r.state==='movement_pending'))throw new Error('Review intervening movements for each inventory match');
   if (datesDiffer(session) && !session.movementsReviewed) throw new Error('راجع الحركات بين تاريخ الرصيد والعد / Review intervening movements');
   return { ...session, status: 'approved', reviews: [...session.reviews, { at: Date.now(), action: 'approved', fieldId: '', bookId: '', reason }] };
 }
-export function accountingMetrics(session: AccountingSession) {
-  const rows = accountingRows(session); const shortage = rows.filter(r => r.state === 'shortage'); const surplus = rows.filter(r => r.state === 'surplus');
+export function accountingMetrics(session: AccountingSession,rows=accountingRows(session)) {
+  const fields=fieldRows(session),covered=new Set(session.matches.flatMap(m=>m.fieldIds??[m.fieldId])); const shortage = rows.filter(r => r.state === 'shortage'); const surplus = rows.filter(r => r.state === 'surplus');
   const financial = new Map<string, { shortage: number; surplus: number }>();
   for (const r of rows) if (r.value !== null && r.book) { const currency = r.book.currency || 'غير محددة / Unspecified'; const prev = financial.get(currency) ?? { shortage: 0, surplus: 0 }; if (r.value < 0) prev.shortage += -r.value; else prev.surplus += r.value; financial.set(currency, prev); }
-  return { book: balances(session).length, physical: fieldRows(session).length, matched: rows.filter(r => r.state === 'matched').length, shortage: shortage.length, surplus: surplus.length, uncounted: rows.filter(r => r.state === 'not_counted').length, pending: rows.filter(r=>['pending','unit_conflict','movement_pending','not_counted','asset_absence'].includes(r.state)).length + fieldRows(session).filter(f=>!session.matches.some(m=>(m.fieldIds??[m.fieldId]).includes(f.id))).length, missing:rows.filter(r=>r.state==='missing').length,deferred:rows.filter(r=>r.state==='deferred').length, unvalued: [...shortage, ...surplus].filter(r => r.value === null).length, damaged: fieldRows(session).filter(f => f.condition === 'damaged').length, financial };
+  return { book: balances(session).length, physical: fields.length, matched: rows.filter(r => r.state === 'matched').length, shortage: shortage.length, surplus: surplus.length, uncounted: rows.filter(r => r.state === 'not_counted').length, pending: rows.filter(r=>['pending','unit_conflict','movement_pending','not_counted','asset_absence'].includes(r.state)).length + fields.filter(f=>!covered.has(f.id)).length, missing:rows.filter(r=>r.state==='missing').length,deferred:rows.filter(r=>r.state==='deferred').length, unvalued: [...shortage, ...surplus].filter(r => r.value === null).length, damaged: fields.filter(f => f.condition === 'damaged').length, financial };
 }
