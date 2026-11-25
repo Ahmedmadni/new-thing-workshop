@@ -44,7 +44,7 @@ export function AppShell({children}:{children:ReactNode}){
  </div>;
 }
 function MobileItem({to,icon:Icon,label,on}:{to:string;icon:typeof Home;label:string;on:boolean}){return <Link to={to} aria-current={on?'page':undefined} className={'flex h-16 flex-col items-center justify-center gap-1 text-[11px] '+(on?'text-foreground font-medium':'text-muted-foreground')}><Icon className="size-5"/>{label}</Link>;}
-export function PageHeader({title,actions}:{title:string;actions?:ReactNode}){return <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><h1 className="min-w-0 break-words text-xl font-semibold tracking-normal sm:text-2xl">{title}</h1>{actions&&<div className="flex min-w-0 flex-wrap gap-2">{actions}</div>}</div>;}
+export function PageHeader({title,actions}:{title:string;actions?:ReactNode}){return <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><h1 className="min-w-0 break-words text-xl font-semibold tracking-normal sm:text-2xl">{title}</h1>{actions&&<div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap [&>*]:justify-center">{actions}</div>}</div>;}
 export function StatusBadge({ s }: { s: string }) {
   const { t } = usePrefs();
   const cls: Record<string, string> = {
