@@ -1,8 +1,14 @@
-# Phase 02
-- [ ] Separate field storage/services and accounting vault; preserve and migrate legacy data safely.
-- [ ] Catalog, safe mapped spreadsheet import and templates.
-- [ ] Field sessions, scanner/search, immutable count history and delivery lock.
-- [ ] Field exports and verified JARD package import.
-- [ ] Book import, matching review, discrepancies and accounting reports.
-- [ ] Tests, end-to-end checks and requested documentation.
-- [ ] Advanced table tooling, conversions, adjustments and full report suite: report exact remaining scope.
+# خارطة الطريق
+
+## مكتمل
+- فصل تخزين الجرد الميداني عن الخزنة المحاسبية المشفرة، وترحيل بيانات الإصدار الأول بأمان.
+- الدليل التعريفي، استيراد Excel/CSV (بما فيه العربي UTF-8)، جلسات العد وإعادة الجرد وقفل التسليم.
+- تصدير XLSX/CSV/JSON وحزم JARD ببصمات تحقق، والنسخ الاحتياطي الميداني والخزنة.
+- استيراد الأرصدة، المطابقة والمراجعة، أساس المقارنة والتحويل، قرارات الفقد، التقارير وPDF بالصور.
+- الصور والتسجيلات الصوتية، الإملاء، الجداول الذكية، تنظيم الواجهات، PWA، ونسخة Android.
+- 115 اختبارًا ناجحًا، والتحقق المتصفحي من ترتيب الواجهة على الجوال مع بيانات فعلية.
+
+## متبقٍ (خارج قدرة البيئة الحالية)
+- اختبار الكاميرا والتسجيل والطابعة والتثبيت دون شبكة على أجهزة فعلية.
+- تنسيق Excel المتقدم (تجميد الرؤوس) — غير مدعوم في مكتبة xlsx المجانية الحالية.
+- الحقول المخصصة في الدليل — لم تُطلب بعد، تحتاج تأكيد المستخدم على النطاق.
