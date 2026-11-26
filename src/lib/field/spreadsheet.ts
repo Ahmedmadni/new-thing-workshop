@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import JSZip from "jszip";
 import {isAndroidBuild,saveNativeBlob} from "../native-platform";
 export const catalogFields = [
   "name",
@@ -175,4 +176,33 @@ export function template(kind: string, accounting = false) {
   void downloadWorkbook(w,`jard-${accounting ? "balances" : "catalog"}-${kind}.xlsx`).catch(e=>window.alert(String(e)));
 }
 
-export async function downloadWorkbook(w:XLSX.WorkBook,name:string){await download(XLSX.write(w,{bookType:'xlsx',type:'array'}),name,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');}
+/**
+ * The free xlsx build writes sheet views without a frozen pane, so headers
+ * scroll away. Inject the pane into each worksheet part after writing; the
+ * result is still a plain workbook that reads back unchanged.
+ */
+const PANE = '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/>';
+const SHEET_VIEW = /<sheetView\b([^>]*?)(\/?)>/;
+export async function freezeHeaderRows(input: ArrayBuffer | Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  const zip = await JSZip.loadAsync(input);
+  const sheets = Object.keys(zip.files).filter(n => /^xl\/worksheets\/[^/]+\.xml$/.test(n));
+  for (const name of sheets) {
+    const file = zip.file(name);
+    if (!file) continue;
+    const xml = await file.async('string');
+    if (xml.includes('<pane ')) continue;
+    const match = SHEET_VIEW.exec(xml);
+    if (!match) continue;
+    const [, attrs, selfClosing] = match;
+    const patched = selfClosing
+      ? xml.replace(SHEET_VIEW, `<sheetView${attrs}>${PANE}</sheetView>`)
+      : xml.replace(SHEET_VIEW, `<sheetView${attrs}>${PANE}`);
+    zip.file(name, patched);
+  }
+  return new Uint8Array(await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' }));
+}
+export async function workbookBytes(w: XLSX.WorkBook): Promise<Uint8Array<ArrayBuffer>> {
+  const raw = XLSX.write(w, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer;
+  return freezeHeaderRows(new Uint8Array(raw));
+}
+export async function downloadWorkbook(w:XLSX.WorkBook,name:string){await download(await workbookBytes(w),name,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');}

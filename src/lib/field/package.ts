@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { fieldDb, uid } from './db';
 import { activeCounts, sanitizeCatalog, type FieldBundle, type FieldCount, type FieldSession } from './model';
-import { addSheet, download, downloadWorkbook, safeText } from './spreadsheet';
+import { addSheet, download, downloadWorkbook, safeText, workbookBytes } from './spreadsheet';
 import { serializePhoto, validatePhotos, decodePhoto, encodePhoto, MAX_PHOTO_BYTES, MAX_SESSION_PHOTO_BYTES } from './photos';
 export async function bundleFor(sessionId: string): Promise<FieldBundle> {
   const {session,company,counts,locations,auditLog,evidence,recordings}=await fieldDb.transaction('r',[fieldDb.sessions,fieldDb.companies,fieldDb.counts,fieldDb.locations,fieldDb.auditLog,fieldDb.evidence,fieldDb.audio],async()=>{
@@ -37,10 +37,11 @@ export function fieldWorkbook(bundle: FieldBundle) {
 async function hash(bytes: Uint8Array<ArrayBuffer>) { const digest = await crypto.subtle.digest('SHA-256', bytes); return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''); }
 export async function createPackage(bundle: FieldBundle): Promise<Uint8Array<ArrayBuffer>> {
   const zip = new JSZip(); const encoder = new TextEncoder(); const checksums: Record<string, string> = {};
+  const resultsXlsx = await workbookBytes(fieldWorkbook(bundle));
   const files: Record<string, string | Uint8Array<ArrayBuffer>> = {
     'session.json': JSON.stringify(bundle.session), 'catalog.json': JSON.stringify(bundle.catalog), 'counts.json': JSON.stringify(bundle.counts),
     'locations.json': JSON.stringify(bundle.locations), 'audit-log.json': JSON.stringify(bundle.auditLog),
-    'field-results.xlsx': new Uint8Array(XLSX.write(fieldWorkbook(bundle), { type: 'array', bookType: 'xlsx' }) as ArrayBuffer),
+    'field-results.xlsx': resultsXlsx,
   };
   const photos = validatePhotos(bundle.photos, new Set(bundle.counts.map(c => c.id)));
   if (photos.length) {

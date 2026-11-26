@@ -290,6 +290,13 @@ describe("Phase 02 business rules", () => {
     expect(restored.counts[0]?.qty).toBe(7);
     expect(restored.session.id).toBe("field");
   });
+  it("keeps the header row frozen in the workbook stored inside a JARD package", async () => {
+    const pkg = await JSZip.loadAsync(await createPackage(bundle()));
+    const inner = await JSZip.loadAsync(await pkg.file("field-results.xlsx")!.async("arraybuffer"));
+    const sheets = Object.keys(inner.files).filter(n => /^xl\/worksheets\/[^/]+\.xml$/.test(n));
+    expect(sheets.length).toBeGreaterThan(0);
+    for (const n of sheets) expect(await inner.file(n)!.async("string")).toContain('state="frozen"');
+  });
   it("saves photo evidence atomically with the count, and transfers it via JARD", async () => {
     await fieldDb.sessions.add(session());
     const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPp0AAAAASUVORK5CYII=";
