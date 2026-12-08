@@ -176,8 +176,63 @@ public final class SmokeRunner extends Instrumentation {
   clickPrefix(w,"تسجيل ملاحظة");
   waitFor(w,contains("إيقاف التسجيل"),"Audio recorder active");
   SystemClock.sleep(3000);
-  clickPrefix(w,"إيقاف التسجيل");
-  waitFor(w,"!!document.querySelector('audio[aria-label=\\\"تسجيل جديد\\\"]')","Recorded audio clip");
+  try {
+   clickPrefix(w,"إيقاف التسجيل");
+   waitFor(w,"!!document.querySelector('audio[aria-label=\\\"تسجيل جديد\\\"]')","Recorded audio clip");
+  } catch (AssertionError failure) {
+   // Probe the same app UID only after the WebView check has failed.
+   // This cannot satisfy any WebView, export, or restore assertion.
+   throw new AssertionError(failure.getMessage()+"\nJARD_NATIVE_MIC_DIAGNOSTIC "+nativeMicDiagnostic(),failure);
+  }
+ }
+ private String nativeMicDiagnostic(){
+  final StringBuilder result=new StringBuilder();
+  android.media.AudioRecord recorder=null;
+  try {
+   android.content.Context context=getTargetContext();
+   boolean granted=context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+    ==android.content.pm.PackageManager.PERMISSION_GRANTED;
+   android.app.AppOpsManager ops=context.getSystemService(android.app.AppOpsManager.class);
+   result.append("permission=").append(granted).append(" appOp=")
+    .append(ops==null?-1:ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_RECORD_AUDIO,
+      android.os.Process.myUid(),context.getPackageName()));
+   if(!granted)return result.toString();
+   final int rate=48000, channel=android.media.AudioFormat.CHANNEL_IN_MONO;
+   final int format=android.media.AudioFormat.ENCODING_PCM_16BIT;
+   int minBuffer=android.media.AudioRecord.getMinBufferSize(rate,channel,format);
+   result.append(" minBuffer=").append(minBuffer);
+   if(minBuffer<=0)return result.toString();
+   recorder=new android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC,
+    rate,channel,format,Math.max(minBuffer,4096));
+   result.append(" init=").append(recorder.getState());
+   if(recorder.getState()!=android.media.AudioRecord.STATE_INITIALIZED)return result.toString();
+   recorder.startRecording();
+   result.append(" recording=").append(recorder.getRecordingState());
+   long end=SystemClock.elapsedRealtime()+2000;
+   short[] samples=new short[1024];
+   int total=0, nonzero=0, readError=0;
+   while(SystemClock.elapsedRealtime()<end){
+    int count=recorder.read(samples,0,samples.length,android.media.AudioRecord.READ_NON_BLOCKING);
+    if(count<0){readError=count;break;}
+    total+=count;
+    for(int i=0;i<count;i++)if(samples[i]!=0)nonzero++;
+    SystemClock.sleep(10);
+   }
+   android.media.AudioDeviceInfo route=recorder.getRoutedDevice();
+   android.media.AudioRecordingConfiguration config=recorder.getActiveRecordingConfiguration();
+   return result.append(" pcmSamples=").append(total).append(" nonzeroSamples=").append(nonzero)
+    .append(" readError=").append(readError).append(" routeType=").append(route==null?-1:route.getType())
+    .append(" clientSilenced=").append(config==null?"unknown":String.valueOf(config.isClientSilenced())).toString();
+  } catch(RuntimeException error) {
+   return result.append(" exception=").append(error.getClass().getSimpleName()).append(": ")
+    .append(error.getMessage()).toString();
+  } finally {
+   if(recorder!=null){
+    try{if(recorder.getRecordingState()==android.media.AudioRecord.RECORDSTATE_RECORDING)recorder.stop();}
+    catch(RuntimeException ignored){}
+    try{recorder.release();}catch(RuntimeException ignored){}
+   }
+  }
  }
  private void assertStoredEvidence(WebView w)throws Exception{
   if(!mediaRequired)return;
