@@ -88,7 +88,12 @@ jobs:
           pactl load-module module-null-sink sink_name=jard_ci
           pactl set-default-sink jard_ci
           pactl set-default-source jard_ci.monitor
-          pactl info
+          # The headless emulator's Pulse client may not discover the runner's user socket.
+          pulse_socket="$(LC_ALL=C pactl info | sed -n 's/^Server String: //p')"
+          test -S "$pulse_socket"
+          pulse_server="unix:$pulse_socket"
+          test "$(PULSE_SERVER="$pulse_server" pactl get-default-source)" = jard_ci.monitor
+          printf 'PULSE_SERVER=%s\n' "$pulse_server" >> "$GITHUB_ENV"
       - uses: reactivecircus/android-emulator-runner@v2
         env:
           PULSE_SOURCE: jard_ci.monitor
