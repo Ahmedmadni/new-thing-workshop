@@ -126,6 +126,12 @@ public final class SmokeRunner extends Instrumentation {
   android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();
   info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;getUiAutomation().setServiceInfo(info);
  }
+ private void chooserTouch(long started,int action,float x,float y)throws Exception{
+  android.view.MotionEvent event=android.view.MotionEvent.obtain(started,SystemClock.uptimeMillis(),action,x,y,0);
+  event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+  try{if(!getUiAutomation().injectInputEvent(event,true))throw new AssertionError("Restore touchscreen event failed: "+action);}
+  finally{event.recycle();}
+ }
  private void openDocument(WebView w,String selector,String filename)throws Exception{
   if(filename.isEmpty())throw new AssertionError("Missing exported filename");
   String q=org.json.JSONObject.quote(selector);
@@ -134,16 +140,29 @@ public final class SmokeRunner extends Instrumentation {
   if(!(point instanceof org.json.JSONArray))throw new AssertionError("Missing restore input");
   org.json.JSONArray coords=(org.json.JSONArray)point;
   if(!coords.getBoolean(3))throw new AssertionError("Restore input is covered or outside the WebView viewport: "+coords);
-  // DOM coordinates are relative to the content box. On Android 15 MainActivity
-  // applies edge-to-edge system insets as WebView padding.
-  int[] origin=new int[2];runOnMainSync(()->{w.getLocationOnScreen(origin);origin[0]+=w.getPaddingLeft();origin[1]+=w.getPaddingTop();});
-  float x=(float)(origin[0]+coords.getDouble(0)*coords.getDouble(2)),y=(float)(origin[1]+coords.getDouble(1)*coords.getDouble(2));
+  int[] origin=new int[2];runOnMainSync(()->w.getLocationOnScreen(origin));
+  final double targetX=coords.getDouble(0),targetY=coords.getDouble(1),scale=coords.getDouble(2);
+  float x=(float)(origin[0]+targetX*scale),y=(float)(origin[1]+targetY*scale);
   js(w,"(()=>{window.__jardChooserTrace=[];window.__jardChooserAbort=new AbortController();"+
    "const el=document.querySelector("+q+");for(const type of ['pointerdown','pointerup','click'])"+
    "document.addEventListener(type,e=>{const trace=window.__jardChooserTrace;if(trace.length<12)"+
    "trace.push({type:e.type,target:e.target.tagName,isInput:e.target===el,inLabel:!!el.closest('label')?.contains(e.target),"+
    "trusted:e.isTrusted,activation:navigator.userActivation?.isActive,x:e.clientX,y:e.clientY});},"+
    "{capture:true,passive:true,signal:window.__jardChooserAbort.signal});return true})()");
+  // Measure Chromium's actual native-to-DOM mapping. A canceled pointer
+  // never clicks or opens the picker, and must not produce user activation.
+  long probeTime=SystemClock.uptimeMillis();
+  chooserTouch(probeTime,android.view.MotionEvent.ACTION_DOWN,x,y);
+  try{
+   waitFor(w,"window.__jardChooserTrace?.some(e=>e.type==='pointerdown'&&e.trusted)","Trusted restore pointer calibration");
+  }finally{chooserTouch(probeTime,android.view.MotionEvent.ACTION_CANCEL,x,y);}
+  Object measured=js(w,"(()=>{const e=window.__jardChooserTrace.find(v=>v.type==='pointerdown'&&v.trusted);return [e.x,e.y]})()");
+  if(!(measured instanceof org.json.JSONArray))throw new AssertionError("Missing trusted restore pointer coordinates");
+  org.json.JSONArray actual=(org.json.JSONArray)measured;
+  double dx=targetX-actual.getDouble(0),dy=targetY-actual.getDouble(1);
+  if(Math.abs(dx)>96||Math.abs(dy)>96)throw new AssertionError("Unexpected WebView restore translation: "+actual+" vs "+coords);
+  x+=dx*scale;y+=dy*scale;
+  js(w,"window.__jardChooserTrace.length=0;true");
   final android.webkit.WebChromeClient[] original=new android.webkit.WebChromeClient[1];
   final java.util.concurrent.atomic.AtomicReference<String> nativeTrace=new java.util.concurrent.atomic.AtomicReference<>("not-called");
   runOnMainSync(()->{
@@ -158,15 +177,16 @@ public final class SmokeRunner extends Instrumentation {
    });
   });
   try{
-   long now=SystemClock.uptimeMillis();android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,x,y,0),up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,x,y,0);
-   down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-   try{if(!getUiAutomation().injectInputEvent(down,true)||!getUiAutomation().injectInputEvent(up,true))throw new AssertionError("Restore file input tap failed");}finally{down.recycle();up.recycle();}
+   long now=SystemClock.uptimeMillis();
+   chooserTouch(now,android.view.MotionEvent.ACTION_DOWN,x,y);
+   SystemClock.sleep(80);
+   chooserTouch(now,android.view.MotionEvent.ACTION_UP,x,y);
    // Wait for the actual picker opened by the original app callback.
    awaitNative("toolbar","Recent");
   }catch(AssertionError failure){
    Object trace="unavailable";
    try{trace=js(w,"JSON.stringify(window.__jardChooserTrace)");}catch(Exception|AssertionError ignored){}
-   throw new AssertionError("Restore trusted tap ("+x+","+y+") from padded WebView origin ("+origin[0]+","+origin[1]+
+   throw new AssertionError("Restore trusted tap ("+x+","+y+") from measured WebView origin ("+origin[0]+","+origin[1]+
     "), JARD_CHOOSER_TRACE native="+nativeTrace.get()+" web="+trace+": "+failure.getMessage(),failure);
   }finally{
     runOnMainSync(()->w.setWebChromeClient(original[0]));
