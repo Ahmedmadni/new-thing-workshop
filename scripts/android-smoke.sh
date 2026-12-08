@@ -17,8 +17,8 @@ adb shell settings put system user_rotation 0
 runner=com.jard.inventory.test/com.jard.inventory.SmokeRunner
 run_phase() {
   local phase="$1"
-  adb shell am instrument -w -r -e phase "$phase" -e media yes "$runner" | tee "android-smoke-$phase.txt"
-  grep -q 'JARD_SMOKE_PASS' "android-smoke-$phase.txt"
+  adb shell am instrument -w -r -e phase "$phase" -e media yes "$runner" | tee "android-smoke-$phase.txt" || return $?
+  grep -q 'JARD_SMOKE_PASS' "android-smoke-$phase.txt" || return $?
   grep -q 'INSTRUMENTATION_CODE: -1' "android-smoke-$phase.txt"
 }
 run_phase create
@@ -39,7 +39,25 @@ grep -q "INSTRUMENTATION_CODE: -1" android-smoke-restore.txt
 adb shell am force-stop com.jard.inventory
 run_phase verify
 adb shell am force-stop com.jard.inventory
-run_phase pdf
-python3 scripts/check-android-pdf.py
+if run_phase pdf; then
+  python3 scripts/check-android-pdf.py
+else
+  original_pdf_failure=$?
+  adb logcat -d -t 4000 > android-smoke-pdf-sequential-logcat.txt 2>&1 || true
+  # Compare the same accounting report as the first job in a clean process.
+  # This investigation is never allowed to clear the original failed gate.
+  if grep -q 'PDF filename editor not ready for JARD-Smoke-Accounting.pdf' android-smoke-pdf.txt \
+      && adb shell test -s /sdcard/Download/JARD-Smoke-Field.pdf \
+      && adb shell test ! -e /sdcard/Download/JARD-Smoke-Accounting.pdf; then
+    adb shell am force-stop com.jard.inventory || true
+    adb shell am force-stop com.android.printspooler || true
+    if run_phase pdf-accounting && python3 scripts/check-android-pdf.py; then
+      echo "JARD_PDF_DIAGNOSTIC: isolated accounting print and both file contents verified; original sequential gate failed"
+    else
+      echo "JARD_PDF_DIAGNOSTIC: accounting-only print or content validation failed; original sequential gate failed"
+    fi
+  fi
+  exit "$original_pdf_failure"
+fi
 adb shell am force-stop com.jard.inventory
 adb logcat -d -t 1000 > android-smoke-logcat.txt

@@ -388,6 +388,10 @@ public final class SmokeRunner extends Instrumentation {
   click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-report-paper')&&"+contains("JARD Smoke Item"),"Field print preview");
   click(w,"طباعة / حفظ PDF");savePdf("JARD-Smoke-Field.pdf");
   click(w,"إغلاق");
+  accountingPdfAcceptance(w);
+ }
+ private void accountingPdfAcceptance(WebView w)throws Exception{
+  enableNativeIds();
   route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault screen for PDF");
   fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");
   waitFor(w,contains("JARD Smoke Reconciliation"),"Accounting PDF session");
@@ -406,6 +410,7 @@ public final class SmokeRunner extends Instrumentation {
    waitFor(w,"window.isSecureContext&&!!crypto.subtle&&!!indexedDB&&!!window.JardAndroid","Local secure context and native bridge");
    route(w,"/companies");waitFor(w,"location.hash.includes('companies')&&!!document.querySelector('h1')&&document.querySelector('h1').textContent.includes('الشركات')","Companies route");
    if("pdf".equals(phase)){pdfAcceptance(w);}
+   else if("pdf-accounting".equals(phase)){accountingPdfAcceptance(w);}
    else if("restore".equals(phase)){restoreAcceptance(w);}
    else if("files".equals(phase)){fileAcceptance(w);}
    else if("create".equals(phase)){
