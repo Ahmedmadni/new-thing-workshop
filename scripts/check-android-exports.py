@@ -1,4 +1,5 @@
 """Validate bytes written by the Android system document picker; no third-party modules."""
+import sys
 import base64
 import hashlib
 import io
@@ -40,6 +41,8 @@ def sheet_rows(data, name):
         assert len(rows)>=2
         return [{header:row.get(col,"") for col,header in rows[0].items()} for row in rows[1:]]
 
+require_media="--require-media" in sys.argv
+media={}
 jard=one("jard-field-", ".jard")
 with zipfile.ZipFile(io.BytesIO(jard)) as z:
     manifest=json.loads(z.read("manifest.json"))
@@ -50,7 +53,18 @@ with zipfile.ZipFile(io.BytesIO(jard)) as z:
     assert counts[0]["item"]["barcodes"]==["001234"]
     assert json.loads(z.read("session.json"))["status"]=="delivered"
     assert not any(k in counts[0]["item"] for k in ("bookQty","unitCost"))
-    assert sheet_rows(z.read("field-results.xlsx"),"Inventory")[0]["physicalQty"]=="7"
+    inventory=sheet_rows(z.read("field-results.xlsx"),"Inventory")[0]
+    assert inventory["physicalQty"]=="7"
+    if require_media:
+        for kind,folder in (("photos","photos"),("audio","voice-notes")):
+            entries=json.loads(z.read(folder+"/index.json"))
+            assert len(entries)==1 and entries[0]["countId"]==counts[0]["id"]
+            content=z.read(entries[0]["path"])
+            assert len(content)>12 and entries[0]["path"] in manifest["checksums"]
+            if kind=="photos": assert content.startswith(b"\xff\xd8\xff")
+            else: assert content.startswith((b"\x1a\x45\xdf\xa3",b"OggS")) or content[4:8]==b"ftyp"
+            media[kind]=(entries[0]["id"],content)
+        assert inventory["photoCount"]=="1" and inventory["audioCount"]=="1"
 field=sheet_rows(one("jard-field-", ".xlsx"),"Inventory")[0]
 assert field["physicalQty"]=="7" and field["barcode"]=="001234"
 assert "bookQty" not in field and "unitCost" not in field
@@ -67,6 +81,12 @@ backup=envelope(one("jard-field-", ".jardbackup"),"jard-field-backup")
 assert len(backup["companies"])==1 and len(backup["sessions"])==1 and len(backup["counts"])==1
 assert backup["counts"][0]["qty"]==7 and len(backup["exports"])>=2
 assert "snapshots" not in backup and "matches" not in backup
+if require_media:
+    for kind in ("photos","audio"):
+        assert len(backup[kind])==1 and backup[kind][0]["countId"]==backup["counts"][0]["id"]
+        assert backup[kind][0]["id"]==media[kind][0]
+        assert base64.b64decode(backup[kind][0]["data"],validate=True)==media[kind][1]
+    print("JARD_MEDIA_EXPORT_PASS: captured photo and recorded audio byte-identical in package and field backup")
 vault_bytes=one("jard-vault-", ".jardvault")
 vault=envelope(vault_bytes,"jard-vault-backup")
 assert set(vault)=={"salt","iv","bytes"} and len(base64.b64decode(vault["salt"]))==16

@@ -15,8 +15,9 @@ import org.json.JSONTokener;
 /** Runs real application UI and WebView, no test hooks in production code. */
 public final class SmokeRunner extends Instrumentation {
  private String phase;
+ private boolean mediaRequired;
  private String fieldFile,vaultFile;
- @Override public void onCreate(Bundle args){super.onCreate(args);phase=args.getString("phase","create");fieldFile=args.getString("fieldFile","");vaultFile=args.getString("vaultFile","");start();}
+ @Override public void onCreate(Bundle args){super.onCreate(args);phase=args.getString("phase","create");mediaRequired="yes".equals(args.getString("media","no"));fieldFile=args.getString("fieldFile","");vaultFile=args.getString("vaultFile","");start();}
  private WebView find(View v){if(v instanceof WebView)return (WebView)v;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++){WebView w=find(g.getChildAt(i));if(w!=null)return w;}}return null;}
  private Object js(WebView w,String source)throws Exception{
   ArrayBlockingQueue<String> q=new ArrayBlockingQueue<>(1);
@@ -125,19 +126,73 @@ public final class SmokeRunner extends Instrumentation {
   android.accessibilityservice.AccessibilityServiceInfo info=getUiAutomation().getServiceInfo();
   info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;getUiAutomation().setServiceInfo(info);
  }
+ private void chooserTouch(long started,int action,float x,float y)throws Exception{
+  android.view.MotionEvent event=android.view.MotionEvent.obtain(started,SystemClock.uptimeMillis(),action,x,y,0);
+  event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+  try{if(!getUiAutomation().injectInputEvent(event,true))throw new AssertionError("Restore touchscreen event failed: "+action);}
+  finally{event.recycle();}
+ }
  private void openDocument(WebView w,String selector,String filename)throws Exception{
   if(filename.isEmpty())throw new AssertionError("Missing exported filename");
   String q=org.json.JSONObject.quote(selector);
   // Use a genuine touch gesture on the input or its visible label.
-  Object point=js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return null;const target=el.classList.contains('sr-only')?(el.closest('label')||el):el;target.scrollIntoView({block:'center'});const r=target.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,devicePixelRatio]})()");
+  Object point=js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return null;const target=el.classList.contains('sr-only')?(el.closest('label')||el):el;target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});const r=target.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const hit=document.elementFromPoint(x,y);return [x,y,devicePixelRatio,!!hit&&target.contains(hit)]})()");
   if(!(point instanceof org.json.JSONArray))throw new AssertionError("Missing restore input");
-  org.json.JSONArray coords=(org.json.JSONArray)point;int[] location=new int[2];runOnMainSync(()->w.getLocationOnScreen(location));
-  float x=(float)(location[0]+coords.getDouble(0)*coords.getDouble(2)),y=(float)(location[1]+coords.getDouble(1)*coords.getDouble(2));
-  long now=SystemClock.uptimeMillis();android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,x,y,0),up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,x,y,0);
-  down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-  try{if(!getUiAutomation().injectInputEvent(down,true)||!getUiAutomation().injectInputEvent(up,true))throw new AssertionError("Restore file input tap failed");}finally{down.recycle();up.recycle();}
-  // Wait until Android's document picker has opened; choose the exact saved file.
-  awaitNative("toolbar","Recent");
+  org.json.JSONArray coords=(org.json.JSONArray)point;
+  if(!coords.getBoolean(3))throw new AssertionError("Restore input is covered or outside the WebView viewport: "+coords);
+  int[] origin=new int[2];runOnMainSync(()->w.getLocationOnScreen(origin));
+  final double targetX=coords.getDouble(0),targetY=coords.getDouble(1),scale=coords.getDouble(2);
+  float x=(float)(origin[0]+targetX*scale),y=(float)(origin[1]+targetY*scale);
+  js(w,"(()=>{window.__jardChooserTrace=[];window.__jardChooserAbort=new AbortController();"+
+   "const el=document.querySelector("+q+");for(const type of ['pointerdown','pointerup','click'])"+
+   "document.addEventListener(type,e=>{const trace=window.__jardChooserTrace;if(trace.length<12)"+
+   "trace.push({type:e.type,target:e.target.tagName,isInput:e.target===el,inLabel:!!el.closest('label')?.contains(e.target),"+
+   "trusted:e.isTrusted,activation:navigator.userActivation?.isActive,x:e.clientX,y:e.clientY});},"+
+   "{capture:true,passive:true,signal:window.__jardChooserAbort.signal});return true})()");
+  // Measure Chromium's actual native-to-DOM mapping. A canceled pointer
+  // never clicks or opens the picker, and must not produce user activation.
+  long probeTime=SystemClock.uptimeMillis();
+  chooserTouch(probeTime,android.view.MotionEvent.ACTION_DOWN,x,y);
+  try{
+   waitFor(w,"window.__jardChooserTrace?.some(e=>e.type==='pointerdown'&&e.trusted)","Trusted restore pointer calibration");
+  }finally{chooserTouch(probeTime,android.view.MotionEvent.ACTION_CANCEL,x,y);}
+  Object measured=js(w,"(()=>{const e=window.__jardChooserTrace.find(v=>v.type==='pointerdown'&&v.trusted);return [e.x,e.y]})()");
+  if(!(measured instanceof org.json.JSONArray))throw new AssertionError("Missing trusted restore pointer coordinates");
+  org.json.JSONArray actual=(org.json.JSONArray)measured;
+  double dx=targetX-actual.getDouble(0),dy=targetY-actual.getDouble(1);
+  if(Math.abs(dx)>96||Math.abs(dy)>96)throw new AssertionError("Unexpected WebView restore translation: "+actual+" vs "+coords);
+  x+=dx*scale;y+=dy*scale;
+  js(w,"window.__jardChooserTrace.length=0;true");
+  final android.webkit.WebChromeClient[] original=new android.webkit.WebChromeClient[1];
+  final java.util.concurrent.atomic.AtomicReference<String> nativeTrace=new java.util.concurrent.atomic.AtomicReference<>("not-called");
+  runOnMainSync(()->{
+   original[0]=w.getWebChromeClient();
+   w.setWebChromeClient(new android.webkit.WebChromeClient(){
+    @Override public boolean onShowFileChooser(WebView view,android.webkit.ValueCallback<android.net.Uri[]> cb,FileChooserParams params){
+     nativeTrace.set("entered");
+     boolean handled=original[0].onShowFileChooser(view,cb,params);
+     nativeTrace.set("handled="+handled);
+     return handled;
+    }
+   });
+  });
+  try{
+   long now=SystemClock.uptimeMillis();
+   chooserTouch(now,android.view.MotionEvent.ACTION_DOWN,x,y);
+   SystemClock.sleep(80);
+   chooserTouch(now,android.view.MotionEvent.ACTION_UP,x,y);
+   // Wait for the actual picker opened by the original app callback.
+   awaitNative("toolbar","Recent");
+  }catch(AssertionError failure){
+   Object trace="unavailable";
+   try{trace=js(w,"JSON.stringify(window.__jardChooserTrace)");}catch(Exception|AssertionError ignored){}
+   throw new AssertionError("Restore trusted tap ("+x+","+y+") from measured WebView origin ("+origin[0]+","+origin[1]+
+    "), JARD_CHOOSER_TRACE native="+nativeTrace.get()+" web="+trace+": "+failure.getMessage(),failure);
+  }finally{
+    runOnMainSync(()->w.setWebChromeClient(original[0]));
+    try{js(w,"window.__jardChooserAbort?.abort();delete window.__jardChooserAbort;delete window.__jardChooserTrace;true");}
+    catch(Exception|AssertionError ignored){}
+  }
   android.view.accessibility.AccessibilityNodeInfo menu=nativeNode("Show roots",false);
   if(menu==null)menu=nativeNode("Open navigation drawer",false);
   if(menu!=null&&nativeNode("Downloads",false)==null){nativeClick(menu);nativeClick(awaitNative("jard_nonexistent","Downloads"));}
@@ -151,7 +206,7 @@ public final class SmokeRunner extends Instrumentation {
   waitFor(w,contains("معاينة النسخة بعد التحقق"),"Validated real field backup");
   click(w,"استعادة");waitFor(w,contains("تمت الاستعادة بنجاح"),"Field backup restored");
   route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Restored audit");
-  clickPrefix(w,"JARD Smoke Audit");assertCount(w);waitFor(w,contains("مسلمة"),"Restored delivered status");
+  clickPrefix(w,"JARD Smoke Audit");assertCount(w);assertStoredEvidence(w);waitFor(w,contains("مسلمة"),"Restored delivered status");
   route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Empty vault screen");
   openDocument(w,"input[accept*='jardvault']",vaultFile);
   waitFor(w,"!!document.querySelector('input[aria-label=\\\"كلمة مرور النسخة\\\"]')","Encrypted backup selected");
@@ -163,6 +218,81 @@ public final class SmokeRunner extends Instrumentation {
   waitFor(w,contains("JARD Smoke Reconciliation"),"Restored accounting reconciliation");
   clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);click(w,"قفل");
  }
+ private void captureEvidence(WebView w)throws Exception{
+  // Real WebView getUserMedia and MediaRecorder, using the emulator's
+  // virtual camera and microphone. No generated blobs or mocked streams.
+  waitFor(w,contains("فتح كاميرا الأدلة"),"Evidence camera supported");
+  click(w,"فتح كاميرا الأدلة");
+  waitFor(w,"(()=>{const v=document.querySelector('video[aria-label=\\\"معاينة كاميرا الأدلة\\\"]');return !!v&&v.videoWidth>0&&v.videoHeight>0&&v.srcObject?.getVideoTracks().some(t=>t.readyState==='live')})()","Virtual camera live frames");
+  js(w,"window.__jardTestCamera=document.querySelector('video[aria-label=\\\"معاينة كاميرا الأدلة\\\"]').srcObject");
+  clickPrefix(w,"التقاط الدليل");
+  waitFor(w,"!!document.querySelector('img[alt=\\\"صورة جديدة\\\"]')&&window.__jardTestCamera.getTracks().every(t=>t.readyState==='ended')","Captured photo and released camera");
+  clickPrefix(w,"تسجيل ملاحظة");
+  waitFor(w,contains("إيقاف التسجيل"),"Audio recorder active");
+  SystemClock.sleep(3000);
+  try {
+   clickPrefix(w,"إيقاف التسجيل");
+   waitFor(w,"!!document.querySelector('audio[aria-label=\\\"تسجيل جديد\\\"]')","Recorded audio clip");
+  } catch (AssertionError failure) {
+   // Probe the same app UID only after the WebView check has failed.
+   // This cannot satisfy any WebView, export, or restore assertion.
+   throw new AssertionError(failure.getMessage()+"\nJARD_NATIVE_MIC_DIAGNOSTIC "+nativeMicDiagnostic(),failure);
+  }
+ }
+ private String nativeMicDiagnostic(){
+  final StringBuilder result=new StringBuilder();
+  android.media.AudioRecord recorder=null;
+  try {
+   android.content.Context context=getTargetContext();
+   boolean granted=context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+    ==android.content.pm.PackageManager.PERMISSION_GRANTED;
+   android.app.AppOpsManager ops=context.getSystemService(android.app.AppOpsManager.class);
+   result.append("permission=").append(granted).append(" appOp=")
+    .append(ops==null?-1:ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_RECORD_AUDIO,
+      android.os.Process.myUid(),context.getPackageName()));
+   if(!granted)return result.toString();
+   final int rate=48000, channel=android.media.AudioFormat.CHANNEL_IN_MONO;
+   final int format=android.media.AudioFormat.ENCODING_PCM_16BIT;
+   int minBuffer=android.media.AudioRecord.getMinBufferSize(rate,channel,format);
+   result.append(" minBuffer=").append(minBuffer);
+   if(minBuffer<=0)return result.toString();
+   recorder=new android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC,
+    rate,channel,format,Math.max(minBuffer,4096));
+   result.append(" init=").append(recorder.getState());
+   if(recorder.getState()!=android.media.AudioRecord.STATE_INITIALIZED)return result.toString();
+   recorder.startRecording();
+   result.append(" recording=").append(recorder.getRecordingState());
+   long end=SystemClock.elapsedRealtime()+2000;
+   short[] samples=new short[1024];
+   int total=0, nonzero=0, readError=0;
+   while(SystemClock.elapsedRealtime()<end){
+    int count=recorder.read(samples,0,samples.length,android.media.AudioRecord.READ_NON_BLOCKING);
+    if(count<0){readError=count;break;}
+    total+=count;
+    for(int i=0;i<count;i++)if(samples[i]!=0)nonzero++;
+    SystemClock.sleep(10);
+   }
+   android.media.AudioDeviceInfo route=recorder.getRoutedDevice();
+   android.media.AudioRecordingConfiguration config=recorder.getActiveRecordingConfiguration();
+   return result.append(" pcmSamples=").append(total).append(" nonzeroSamples=").append(nonzero)
+    .append(" readError=").append(readError).append(" routeType=").append(route==null?-1:route.getType())
+    .append(" clientSilenced=").append(config==null?"unknown":String.valueOf(config.isClientSilenced())).toString();
+  } catch(RuntimeException error) {
+   return result.append(" exception=").append(error.getClass().getSimpleName()).append(": ")
+    .append(error.getMessage()).toString();
+  } finally {
+   if(recorder!=null){
+    try{if(recorder.getRecordingState()==android.media.AudioRecord.RECORDSTATE_RECORDING)recorder.stop();}
+    catch(RuntimeException ignored){}
+    try{recorder.release();}catch(RuntimeException ignored){}
+   }
+  }
+ }
+ private void assertStoredEvidence(WebView w)throws Exception{
+  if(!mediaRequired)return;
+  js(w,"window.__jardEvidenceOK=false;(()=>{const req=indexedDB.open('jard-field-v2');req.onsuccess=()=>{const db=req.result;const tx=db.transaction(['sessions','counts','evidence','audio']);const data={};for(const name of ['sessions','counts','evidence','audio']){const q=tx.objectStore(name).getAll();q.onsuccess=()=>data[name]=q.result;}tx.oncomplete=()=>{db.close();const s=data.sessions.find(s=>s.name==='JARD Smoke Audit');const c=data.counts.find(c=>c.sessionId===s?.id&&c.qty===7);const p=data.evidence.filter(p=>p.countId===c?.id),a=data.audio.filter(a=>a.countId===c?.id);window.__jardEvidenceOK=p.length===1&&p[0].blob instanceof Blob&&p[0].blob.size>0&&p[0].blob.type==='image/jpeg'&&a.length===1&&a[0].blob instanceof Blob&&a[0].blob.size>12;};};})()");
+  waitFor(w,"window.__jardEvidenceOK===true","Persisted photo and audio tied to exact count");
+ }
  private String windowSummary(android.view.accessibility.AccessibilityNodeInfo n,int depth){
   if(n==null||depth>7)return "";
   StringBuilder b=new StringBuilder();
@@ -172,10 +302,11 @@ public final class SmokeRunner extends Instrumentation {
  }
  private android.view.accessibility.AccessibilityNodeInfo findPrintSave(android.view.accessibility.AccessibilityNodeInfo root){
   if(root==null||root.getPackageName()==null||!root.getPackageName().toString().contains("printspooler"))return null;
-  for(String id:new String[]{"print_button","save_button","action_button"}){
+  // Android's generic action_button can be Retry, never a PDF save control.
+  for(String id:new String[]{"print_button","save_button"}){
    for(android.view.accessibility.AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id))if(n.isEnabled()&&n.isVisibleToUser())return n;
   }
-  for(String label:new String[]{"Save","Save PDF","Save to PDF","Print","حفظ","حفظ بتنسيق PDF"}){
+  for(String label:new String[]{"Save","Save PDF","Save to PDF","حفظ","حفظ بتنسيق PDF"}){
    android.view.accessibility.AccessibilityNodeInfo n=findNative(root,label);
    if(n!=null&&n.isClickable()&&n.isEnabled())return n;
   }
@@ -191,33 +322,42 @@ public final class SmokeRunner extends Instrumentation {
   }
   return null;
  }
+ private android.view.accessibility.AccessibilityNodeInfo pdfDestination(android.view.accessibility.AccessibilityNodeInfo root){
+  for(String label:new String[]{"Save as PDF","Save to PDF","حفظ بتنسيق PDF","حفظ كملف PDF"}){
+   android.view.accessibility.AccessibilityNodeInfo option=findNative(root,label);if(option!=null)return option;
+  }
+  return null;
+ }
  private void savePdf(String filename)throws Exception{
   long end=SystemClock.elapsedRealtime()+60000;
   android.view.accessibility.AccessibilityNodeInfo save=null;
   boolean destinationOpened=false;
-  boolean pdfSelected=false;
   while(SystemClock.elapsedRealtime()<end){
    android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
    if(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().contains("printspooler")){
-    // Fresh installations start with "Select a printer". Explicitly select PDF
-    // before looking for a save action; never rely on a remembered destination.
-    android.view.accessibility.AccessibilityNodeInfo choose=findNative(root,"Select a printer");
-    if(!destinationOpened&&choose!=null){
-     java.util.List<android.view.accessibility.AccessibilityNodeInfo> spinners=root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/destination_spinner");
-     nativeClick(spinners.isEmpty()?choose:spinners.get(0));destinationOpened=true;SystemClock.sleep(400);continue;
+    java.util.List<android.view.accessibility.AccessibilityNodeInfo> controls=root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/destination_spinner");
+    android.view.accessibility.AccessibilityNodeInfo spinner=controls.isEmpty()?null:controls.get(0);
+    if(spinner!=null&&pdfDestination(spinner)!=null&&!destinationOpened){
+     save=findPrintSave(root);
+     if(save!=null)break;
+    }else if(destinationOpened){
+     android.view.accessibility.AccessibilityNodeInfo option=pdfDestination(root);
+     if(option!=null){
+      nativeClick(option);
+      destinationOpened=false;
+     }
+    }else if(spinner!=null&&spinner.isEnabled()&&spinner.isVisibleToUser()){
+     nativeClick(spinner);
+     destinationOpened=true;
     }
-    if(destinationOpened&&!pdfSelected){
-     android.view.accessibility.AccessibilityNodeInfo pdf=findNative(root,"Save as PDF");
-     if(pdf==null)pdf=findNative(root,"Save to PDF");
-     if(pdf!=null){nativeClick(pdf);pdfSelected=true;SystemClock.sleep(400);continue;}
-    }
-    save=findPrintSave(root);if(save!=null&&(!destinationOpened||pdfSelected))break;
-    save=null;
    }
    SystemClock.sleep(400);
   }
-  if(save==null)throw new AssertionError("Print dialog Save control not found: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
-  nativeClick(save);
+  if(save==null)throw new AssertionError("Confirmed PDF destination and native Save control not ready for "+filename+": "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  // Use Android's accessible native button action, not a tap on a transient
+  // preview/Retry control. The real DocumentsUI write remains mandatory.
+  if(!save.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+   throw new AssertionError("Native Save action failed for "+filename);
   // DocumentsUI versions differ in title resource ID and may display
   // "JARD" without the automatically appended .pdf extension.
   long namingEnd=SystemClock.elapsedRealtime()+45000;
@@ -238,7 +378,7 @@ public final class SmokeRunner extends Instrumentation {
    }
    SystemClock.sleep(300);
   }
-  if(!named)throw new AssertionError("PDF filename editor not ready: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  if(!named)throw new AssertionError("PDF filename editor not ready for "+filename+": "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
   saveDocument();
  }
  private void pdfAcceptance(WebView w)throws Exception{
@@ -248,6 +388,10 @@ public final class SmokeRunner extends Instrumentation {
   click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-report-paper')&&"+contains("JARD Smoke Item"),"Field print preview");
   click(w,"طباعة / حفظ PDF");savePdf("JARD-Smoke-Field.pdf");
   click(w,"إغلاق");
+  accountingPdfAcceptance(w);
+ }
+ private void accountingPdfAcceptance(WebView w)throws Exception{
+  enableNativeIds();
   route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault screen for PDF");
   fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");
   waitFor(w,contains("JARD Smoke Reconciliation"),"Accounting PDF session");
@@ -266,6 +410,7 @@ public final class SmokeRunner extends Instrumentation {
    waitFor(w,"window.isSecureContext&&!!crypto.subtle&&!!indexedDB&&!!window.JardAndroid","Local secure context and native bridge");
    route(w,"/companies");waitFor(w,"location.hash.includes('companies')&&!!document.querySelector('h1')&&document.querySelector('h1').textContent.includes('الشركات')","Companies route");
    if("pdf".equals(phase)){pdfAcceptance(w);}
+   else if("pdf-accounting".equals(phase)){accountingPdfAcceptance(w);}
    else if("restore".equals(phase)){restoreAcceptance(w);}
    else if("files".equals(phase)){fileAcceptance(w);}
    else if("create".equals(phase)){
@@ -280,13 +425,14 @@ public final class SmokeRunner extends Instrumentation {
     if(!Boolean.TRUE.equals(js(w,"(()=>{const i=document.querySelector('input[aria-label=\"البحث أو الباركود\"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'001234');i.dispatchEvent(new Event('input',{bubbles:true}));return true})()")))throw new AssertionError("Barcode input");
     clickPrefix(w,"JARD Smoke Item ·");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent.trim()==='الكمية الفعلية *')","Count editor");
     fill(w,"الكمية الفعلية *","7");fill(w,"الملاحظات","Smoke evidence");
-    click(w,"تسجيل الكمية");assertCount(w);
+    if(mediaRequired)captureEvidence(w);
+    click(w,"تسجيل الكمية");assertCount(w);assertStoredEvidence(w);
     click(w,"إكمال الجرد");waitFor(w,"[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='تسليم وقفل')","Completed status");
     click(w,"تسليم وقفل");waitFor(w,contains("مسلمة"),"Delivered status");assertCount(w);
     click(w,"تقرير PDF");waitFor(w,"!!document.querySelector('.jard-print-portal')&&"+contains("JARD Smoke Item"),"Field report preview");
     click(w,"إغلاق");
     // Read real persisted rows, without changing them, to make the test handoff JSON.
-    js(w,"window.__smokeBundle=null;(()=>{const req=indexedDB.open('jard-field-v2');req.onsuccess=()=>{const db=req.result;const tx=db.transaction(['companies','sessions','counts','locations','auditLog']);const data={};for(const name of ['companies','sessions','counts','locations','auditLog']){const q=tx.objectStore(name).getAll();q.onsuccess=()=>data[name]=q.result;}tx.oncomplete=()=>{const s=data.sessions.find(s=>s.name==='JARD Smoke Audit');const c=data.companies.find(c=>c.id===s.companyId);window.__smokeBundle=JSON.stringify({schemaVersion:2,exportId:crypto.randomUUID(),exportedAt:new Date().toISOString(),company:{id:c.id,name:c.nameAr},session:s,catalog:s.catalog,counts:data.counts.filter(x=>x.sessionId===s.id),locations:data.locations.filter(x=>x.companyId===c.id),auditLog:data.auditLog.filter(x=>x.sessionId===s.id),photos:[],audio:[]});db.close();};};})()");
+    js(w,"window.__smokeBundle=null;(()=>{const req=indexedDB.open('jard-field-v2');req.onsuccess=()=>{const db=req.result;const tx=db.transaction(['companies','sessions','counts','locations','auditLog','evidence','audio']);const data={};for(const name of ['companies','sessions','counts','locations','auditLog','evidence','audio']){const q=tx.objectStore(name).getAll();q.onsuccess=()=>data[name]=q.result;}tx.oncomplete=async()=>{db.close();const s=data.sessions.find(s=>s.name==='JARD Smoke Audit');const c=data.companies.find(c=>c.id===s.companyId);const counts=data.counts.filter(x=>x.sessionId===s.id);const ids=new Set(counts.map(x=>x.id));const serialize=async p=>{const bytes=new Uint8Array(await p.blob.arrayBuffer());let raw='';for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));return {id:p.id,countId:p.countId,at:p.at,mime:p.blob.type,data:btoa(raw)}};window.__smokeBundle=JSON.stringify({schemaVersion:2,exportId:crypto.randomUUID(),exportedAt:new Date().toISOString(),company:{id:c.id,name:c.nameAr},session:s,catalog:s.catalog,counts,locations:data.locations.filter(x=>x.companyId===c.id),auditLog:data.auditLog.filter(x=>x.sessionId===s.id),photos:await Promise.all(data.evidence.filter(p=>ids.has(p.countId)).map(serialize)),audio:await Promise.all(data.audio.filter(p=>ids.has(p.countId)).map(serialize))});};};})()");
     waitFor(w,"typeof window.__smokeBundle==='string'","Read-only field handoff fixture");
     String bundle=(String)js(w,"window.__smokeBundle");
     if(bundle.contains("bookQty")||bundle.contains("unitCost"))throw new AssertionError("Financial data leaked into field handoff");
@@ -305,7 +451,7 @@ public final class SmokeRunner extends Instrumentation {
    }else{
     waitFor(w,contains("JARD Smoke Company"),"Company persisted after force stop");
     route(w,"/sessions");waitFor(w,contains("JARD Smoke Audit"),"Audit persisted after force stop");
-    clickPrefix(w,"JARD Smoke Audit");assertCount(w);waitFor(w,contains("مسلمة"),"Delivery persisted");
+    clickPrefix(w,"JARD Smoke Audit");assertCount(w);assertStoredEvidence(w);waitFor(w,contains("مسلمة"),"Delivery persisted");
     route(w,"/accounting");waitFor(w,contains("كلمة مرور الخزنة المحلية"),"Vault requires password after restart");
     fill(w,"كلمة مرور الخزنة المحلية","jard-smoke-password");click(w,"فتح الخزنة");waitFor(w,contains("JARD Smoke Reconciliation"),"Encrypted reconciliation persisted");
     clickPrefix(w,"JARD Smoke Reconciliation");click(w,"المطابقات والفروقات");assertVariance(w);
