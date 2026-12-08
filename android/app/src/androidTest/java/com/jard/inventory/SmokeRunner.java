@@ -138,12 +138,40 @@ public final class SmokeRunner extends Instrumentation {
   // applies edge-to-edge system insets as WebView padding.
   int[] origin=new int[2];runOnMainSync(()->{w.getLocationOnScreen(origin);origin[0]+=w.getPaddingLeft();origin[1]+=w.getPaddingTop();});
   float x=(float)(origin[0]+coords.getDouble(0)*coords.getDouble(2)),y=(float)(origin[1]+coords.getDouble(1)*coords.getDouble(2));
-  long now=SystemClock.uptimeMillis();android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,x,y,0),up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,x,y,0);
-  down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-  try{if(!getUiAutomation().injectInputEvent(down,true)||!getUiAutomation().injectInputEvent(up,true))throw new AssertionError("Restore file input tap failed");}finally{down.recycle();up.recycle();}
-  // Wait until Android's document picker has opened; choose the exact saved file.
-  try{awaitNative("toolbar","Recent");}catch(AssertionError failure){
-   throw new AssertionError("Restore trusted tap ("+x+","+y+") from padded WebView origin ("+origin[0]+","+origin[1]+"): "+failure.getMessage(),failure);
+  js(w,"(()=>{window.__jardChooserTrace=[];window.__jardChooserAbort=new AbortController();"+
+   "const el=document.querySelector("+q+");for(const type of ['pointerdown','pointerup','click'])"+
+   "document.addEventListener(type,e=>{const trace=window.__jardChooserTrace;if(trace.length<12)"+
+   "trace.push({type:e.type,target:e.target.tagName,isInput:e.target===el,inLabel:!!el.closest('label')?.contains(e.target),"+
+   "trusted:e.isTrusted,activation:navigator.userActivation?.isActive,x:e.clientX,y:e.clientY});},"+
+   "{capture:true,passive:true,signal:window.__jardChooserAbort.signal});return true})()");
+  final android.webkit.WebChromeClient[] original=new android.webkit.WebChromeClient[1];
+  final java.util.concurrent.atomic.AtomicReference<String> nativeTrace=new java.util.concurrent.atomic.AtomicReference<>("not-called");
+  runOnMainSync(()->{
+   original[0]=w.getWebChromeClient();
+   w.setWebChromeClient(new android.webkit.WebChromeClient(){
+    @Override public boolean onShowFileChooser(WebView view,android.webkit.ValueCallback<android.net.Uri[]> cb,FileChooserParams params){
+     nativeTrace.set("entered");
+     boolean handled=original[0].onShowFileChooser(view,cb,params);
+     nativeTrace.set("handled="+handled);
+     return handled;
+    }
+   });
+  });
+  try{
+   long now=SystemClock.uptimeMillis();android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,x,y,0),up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,x,y,0);
+   down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+   try{if(!getUiAutomation().injectInputEvent(down,true)||!getUiAutomation().injectInputEvent(up,true))throw new AssertionError("Restore file input tap failed");}finally{down.recycle();up.recycle();}
+   // Wait for the actual picker opened by the original app callback.
+   awaitNative("toolbar","Recent");
+  }catch(AssertionError failure){
+   Object trace="unavailable";
+   try{trace=js(w,"JSON.stringify(window.__jardChooserTrace)");}catch(Exception|AssertionError ignored){}
+   throw new AssertionError("Restore trusted tap ("+x+","+y+") from padded WebView origin ("+origin[0]+","+origin[1]+
+    "), JARD_CHOOSER_TRACE native="+nativeTrace.get()+" web="+trace+": "+failure.getMessage(),failure);
+  }finally{
+    runOnMainSync(()->w.setWebChromeClient(original[0]));
+    try{js(w,"window.__jardChooserAbort?.abort();delete window.__jardChooserAbort;delete window.__jardChooserTrace;true");}
+    catch(Exception|AssertionError ignored){}
   }
   android.view.accessibility.AccessibilityNodeInfo menu=nativeNode("Show roots",false);
   if(menu==null)menu=nativeNode("Open navigation drawer",false);
