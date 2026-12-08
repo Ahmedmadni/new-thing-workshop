@@ -80,15 +80,19 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Prepare virtual host audio for microphone acceptance
+      - name: Prepare private display and virtual microphone for media acceptance
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y pulseaudio pulseaudio-utils
+          sudo apt-get install -y pulseaudio pulseaudio-utils xvfb x11-utils
+          # Use the Qt emulator with a private X server; -no-window selects
+          # the separate headless QEMU binary whose PulseAudio backend failed.
+          Xvfb :98 -screen 0 1280x800x24 -nolisten tcp > "$RUNNER_TEMP/jard-xvfb.log" 2>&1 &
+          timeout 15s bash -c 'until xdpyinfo -display :98 >/dev/null 2>&1; do sleep 0.25; done'
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=jard_ci
           pactl set-default-sink jard_ci
           pactl set-default-source jard_ci.monitor
-          # The headless emulator's Pulse client may not discover the runner's user socket.
+          # Pin the runner's own PulseAudio socket for emulator audio input.
           pulse_socket="$(LC_ALL=C pactl info | sed -n 's/^Server String: //p')"
           test -S "$pulse_socket"
           pulse_server="unix:$pulse_socket"
@@ -96,6 +100,8 @@ jobs:
           printf 'PULSE_SERVER=%s\n' "$pulse_server" >> "$GITHUB_ENV"
       - uses: reactivecircus/android-emulator-runner@v2
         env:
+          DISPLAY: ":98"
+          QT_QPA_PLATFORM: xcb
           PULSE_SOURCE: jard_ci.monitor
           PULSE_SINK: jard_ci
         with:
@@ -103,11 +109,13 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
+          emulator-options: -gpu swiftshader_indirect -no-boot-anim -allow-host-audio
           script: bash scripts/android-smoke.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: JARD-Android-smoke-logs
-          path: android-smoke-*.txt
+          path: |
+            android-smoke-*.txt
+            ${{ runner.temp }}/jard-xvfb.log
           if-no-files-found: ignore
