@@ -35,8 +35,12 @@ public final class SmokeRunner extends Instrumentation {
   String action="(()=>{const b=[...document.querySelectorAll('button,a')].find(v=>v.textContent.trim()==="+quoted+"&&v.getBoundingClientRect().width>0&&!v.disabled);if(!b)return false;b.click();return true})()";
   if(!Boolean.TRUE.equals(js(w,action)))throw new AssertionError("Missing control "+text);
  }
+ private String labeledInputs(String label){
+  // The required-field asterisk is presentation, not part of the field name.
+  return "((label)=>[...document.querySelectorAll('label')].filter(v=>v.querySelector('span')?.textContent.trim().replace(/[*]$/,'').trim()===label.trim().replace(/[*]$/,'').trim()).map(v=>v.querySelector('input')).filter(i=>i&&!i.disabled&&!i.readOnly))("+org.json.JSONObject.quote(label)+")";
+ }
  private void fill(WebView w,String label,String value)throws Exception{
-  String script="(()=>{const l=[...document.querySelectorAll('label')].find(v=>v.querySelector('span')?.textContent.trim()==="+org.json.JSONObject.quote(label)+");const i=l?.querySelector('input');if(!i)return false;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,"+org.json.JSONObject.quote(value)+");i.dispatchEvent(new Event('input',{bubbles:true}));return true})()";
+  String script="(()=>{const matches="+labeledInputs(label)+";if(matches.length!==1)return false;const i=matches[0];Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,"+org.json.JSONObject.quote(value)+");i.dispatchEvent(new Event('input',{bubbles:true}));return true})()";
   if(!Boolean.TRUE.equals(js(w,script)))throw new AssertionError("Missing input "+label);
  }
  private void clickPrefix(WebView w,String text)throws Exception{
@@ -265,7 +269,7 @@ public final class SmokeRunner extends Instrumentation {
    else if("restore".equals(phase)){restoreAcceptance(w);}
    else if("files".equals(phase)){fileAcceptance(w);}
    else if("create".equals(phase)){
-    click(w,"إضافة شركة");waitFor(w,"[...document.querySelectorAll('label span')].some(v=>v.textContent==='الاسم العربي')","Company form");
+    click(w,"إضافة شركة");waitFor(w,labeledInputs("الاسم العربي")+".length===1","Company name input");
     fill(w,"الاسم العربي","JARD Smoke Company");click(w,"حفظ");waitFor(w,contains("JARD Smoke Company"),"Company creation");
     route(w,"/import");waitFor(w,"!!document.querySelector('input[type=file][accept*=csv]')","Catalog import input");
     file(w,"input[type=file][accept*=csv]","catalog.csv","name,code,barcode,unit,bookQty,unitCost\nJARD Smoke Item,SMOKE001,001234,piece,999,888","text/csv");

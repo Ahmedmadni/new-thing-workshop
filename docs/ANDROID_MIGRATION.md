@@ -25,3 +25,6 @@
 - Print acceptance diagnosis: the first attempt passed export/restore but did not locate the print spooler Save control. Retry recognizes platform-specific save controls and records accessibility hierarchy, print service state and logcat even on failure. PDF acceptance remains pending.
 
 - Native print diagnostics confirmed Android Print Spooler had rendered two preview pages but was waiting at Select a printer. The acceptance test explicitly chooses Save as PDF on a fresh installation before the save action, then checks the real files.
+
+## Live field photo capture
+- Evidence editor offers local rear-camera preview and capture via getUserMedia, with file selection fallback. Camera tracks are released on capture, cancellation, backgrounding, disabled editor and unmount; late permission results are discarded. Frame processing shares existing JPEG size/signature checks; microphone and camera are mutually exclusive. Physical device and emulator camera acceptance remain required.
