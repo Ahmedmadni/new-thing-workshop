@@ -130,15 +130,21 @@ public final class SmokeRunner extends Instrumentation {
   if(filename.isEmpty())throw new AssertionError("Missing exported filename");
   String q=org.json.JSONObject.quote(selector);
   // Use a genuine touch gesture on the input or its visible label.
-  Object point=js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return null;const target=el.classList.contains('sr-only')?(el.closest('label')||el):el;target.scrollIntoView({block:'center'});const r=target.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2,devicePixelRatio]})()");
+  Object point=js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return null;const target=el.classList.contains('sr-only')?(el.closest('label')||el):el;target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});const r=target.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const hit=document.elementFromPoint(x,y);return [x,y,devicePixelRatio,!!hit&&target.contains(hit)]})()");
   if(!(point instanceof org.json.JSONArray))throw new AssertionError("Missing restore input");
-  org.json.JSONArray coords=(org.json.JSONArray)point;int[] location=new int[2];runOnMainSync(()->w.getLocationOnScreen(location));
-  float x=(float)(location[0]+coords.getDouble(0)*coords.getDouble(2)),y=(float)(location[1]+coords.getDouble(1)*coords.getDouble(2));
+  org.json.JSONArray coords=(org.json.JSONArray)point;
+  if(!coords.getBoolean(3))throw new AssertionError("Restore input is covered or outside the WebView viewport: "+coords);
+  // DOM coordinates are relative to the content box. On Android 15 MainActivity
+  // applies edge-to-edge system insets as WebView padding.
+  int[] origin=new int[2];runOnMainSync(()->{w.getLocationOnScreen(origin);origin[0]+=w.getPaddingLeft();origin[1]+=w.getPaddingTop();});
+  float x=(float)(origin[0]+coords.getDouble(0)*coords.getDouble(2)),y=(float)(origin[1]+coords.getDouble(1)*coords.getDouble(2));
   long now=SystemClock.uptimeMillis();android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,x,y,0),up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,x,y,0);
   down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
   try{if(!getUiAutomation().injectInputEvent(down,true)||!getUiAutomation().injectInputEvent(up,true))throw new AssertionError("Restore file input tap failed");}finally{down.recycle();up.recycle();}
   // Wait until Android's document picker has opened; choose the exact saved file.
-  awaitNative("toolbar","Recent");
+  try{awaitNative("toolbar","Recent");}catch(AssertionError failure){
+   throw new AssertionError("Restore trusted tap ("+x+","+y+") from padded WebView origin ("+origin[0]+","+origin[1]+"): "+failure.getMessage(),failure);
+  }
   android.view.accessibility.AccessibilityNodeInfo menu=nativeNode("Show roots",false);
   if(menu==null)menu=nativeNode("Open navigation drawer",false);
   if(menu!=null&&nativeNode("Downloads",false)==null){nativeClick(menu);nativeClick(awaitNative("jard_nonexistent","Downloads"));}
