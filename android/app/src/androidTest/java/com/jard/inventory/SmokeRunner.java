@@ -302,10 +302,11 @@ public final class SmokeRunner extends Instrumentation {
  }
  private android.view.accessibility.AccessibilityNodeInfo findPrintSave(android.view.accessibility.AccessibilityNodeInfo root){
   if(root==null||root.getPackageName()==null||!root.getPackageName().toString().contains("printspooler"))return null;
-  for(String id:new String[]{"print_button","save_button","action_button"}){
+  // Android's generic action_button can be Retry, never a PDF save control.
+  for(String id:new String[]{"print_button","save_button"}){
    for(android.view.accessibility.AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id))if(n.isEnabled()&&n.isVisibleToUser())return n;
   }
-  for(String label:new String[]{"Save","Save PDF","Save to PDF","Print","حفظ","حفظ بتنسيق PDF"}){
+  for(String label:new String[]{"Save","Save PDF","Save to PDF","حفظ","حفظ بتنسيق PDF"}){
    android.view.accessibility.AccessibilityNodeInfo n=findNative(root,label);
    if(n!=null&&n.isClickable()&&n.isEnabled())return n;
   }
@@ -321,33 +322,42 @@ public final class SmokeRunner extends Instrumentation {
   }
   return null;
  }
+ private android.view.accessibility.AccessibilityNodeInfo pdfDestination(android.view.accessibility.AccessibilityNodeInfo root){
+  for(String label:new String[]{"Save as PDF","Save to PDF","حفظ بتنسيق PDF","حفظ كملف PDF"}){
+   android.view.accessibility.AccessibilityNodeInfo option=findNative(root,label);if(option!=null)return option;
+  }
+  return null;
+ }
  private void savePdf(String filename)throws Exception{
   long end=SystemClock.elapsedRealtime()+60000;
   android.view.accessibility.AccessibilityNodeInfo save=null;
   boolean destinationOpened=false;
-  boolean pdfSelected=false;
   while(SystemClock.elapsedRealtime()<end){
    android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
    if(root!=null&&root.getPackageName()!=null&&root.getPackageName().toString().contains("printspooler")){
-    // Fresh installations start with "Select a printer". Explicitly select PDF
-    // before looking for a save action; never rely on a remembered destination.
-    android.view.accessibility.AccessibilityNodeInfo choose=findNative(root,"Select a printer");
-    if(!destinationOpened&&choose!=null){
-     java.util.List<android.view.accessibility.AccessibilityNodeInfo> spinners=root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/destination_spinner");
-     nativeClick(spinners.isEmpty()?choose:spinners.get(0));destinationOpened=true;SystemClock.sleep(400);continue;
+    java.util.List<android.view.accessibility.AccessibilityNodeInfo> controls=root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/destination_spinner");
+    android.view.accessibility.AccessibilityNodeInfo spinner=controls.isEmpty()?null:controls.get(0);
+    if(spinner!=null&&pdfDestination(spinner)!=null&&!destinationOpened){
+     save=findPrintSave(root);
+     if(save!=null)break;
+    }else if(destinationOpened){
+     android.view.accessibility.AccessibilityNodeInfo option=pdfDestination(root);
+     if(option!=null){
+      nativeClick(option);
+      destinationOpened=false;
+     }
+    }else if(spinner!=null&&spinner.isEnabled()&&spinner.isVisibleToUser()){
+     nativeClick(spinner);
+     destinationOpened=true;
     }
-    if(destinationOpened&&!pdfSelected){
-     android.view.accessibility.AccessibilityNodeInfo pdf=findNative(root,"Save as PDF");
-     if(pdf==null)pdf=findNative(root,"Save to PDF");
-     if(pdf!=null){nativeClick(pdf);pdfSelected=true;SystemClock.sleep(400);continue;}
-    }
-    save=findPrintSave(root);if(save!=null&&(!destinationOpened||pdfSelected))break;
-    save=null;
    }
    SystemClock.sleep(400);
   }
-  if(save==null)throw new AssertionError("Print dialog Save control not found: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
-  nativeClick(save);
+  if(save==null)throw new AssertionError("Confirmed PDF destination and native Save control not ready for "+filename+": "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  // Use Android's accessible native button action, not a tap on a transient
+  // preview/Retry control. The real DocumentsUI write remains mandatory.
+  if(!save.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+   throw new AssertionError("Native Save action failed for "+filename);
   // DocumentsUI versions differ in title resource ID and may display
   // "JARD" without the automatically appended .pdf extension.
   long namingEnd=SystemClock.elapsedRealtime()+45000;
@@ -368,7 +378,7 @@ public final class SmokeRunner extends Instrumentation {
    }
    SystemClock.sleep(300);
   }
-  if(!named)throw new AssertionError("PDF filename editor not ready: "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  if(!named)throw new AssertionError("PDF filename editor not ready for "+filename+": "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
   saveDocument();
  }
  private void pdfAcceptance(WebView w)throws Exception{
