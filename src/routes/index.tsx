@@ -4,10 +4,21 @@ import {useLiveQuery} from 'dexie-react-hooks';
 import {fieldDb} from '@/lib/field/db';
 import {fieldStatuses} from '@/lib/field/model';
 import {sessionProgress} from '@/lib/workspace-view';
-import {useCompany,meta} from '@/lib/hooks';
+import {useCompany} from '@/lib/hooks';
 import {usePrefs} from '@/lib/prefs';
 import {PageHeader} from '@/components/AppShell';
-export const Route=createFileRoute('/')({head:()=>meta('مساحات العمل','JARD — الجرد الميداني المستقل والمطابقة المحاسبية المحلية.'),component:Home});
+export const Route=createFileRoute('/')({head:()=>({
+ meta: [
+  { title: 'JARD | جرد — إدارة المخزون والأصول الثابتة' },
+  { name: 'description', content: 'جرد JARD لإدارة المخزون والأصول الثابتة: جلسات الجرد الميداني، مسح الباركود، والمطابقة المحاسبية المحلية في مساحة مستقلة، مع العمل دون إنترنت.' },
+  { property: 'og:title', content: 'JARD | جرد — إدارة المخزون والأصول الثابتة' },
+  { property: 'og:description', content: 'جرد JARD لإدارة المخزون والأصول الثابتة: جلسات الجرد الميداني، مسح الباركود، والمطابقة المحاسبية المحلية في مساحة مستقلة، مع العمل دون إنترنت.' },
+  { property: 'og:type', content: 'website' },
+  { property: 'og:site_name', content: 'JARD | جرد' },
+  { property: 'og:url', content: 'https://new-thing-workshop.lovable.app/' },
+  { name: 'twitter:card', content: 'summary' },
+ ],
+}),component:Home});
 function Home(){
  const {lang}=usePrefs();const l=(ar:string,en:string)=>lang==='ar'?ar:en;const {company,loading}=useCompany();
  const sessions=useLiveQuery(()=>company?fieldDb.sessions.where('companyId').equals(company.id).toArray():[],[company?.id])??[];
