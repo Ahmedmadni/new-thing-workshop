@@ -1,5 +1,16 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# -E (errtrace) so the ERR trap below also fires inside run_phase.
+set -Eeuo pipefail
+# Surface the failing line as a GitHub Actions annotation, so a failure can
+# be diagnosed from the checks UI even when full job logs are unavailable.
+annotate_failure() {
+  local line="$1" cmd="$2" rc="$3"
+  cmd=${cmd//%/%25}
+  cmd=${cmd//$'\n'/%0A}
+  cmd=${cmd//$'\r'/%0D}
+  echo "::error title=android-smoke failed::scripts/android-smoke.sh line $line: $cmd (exit $rc)"
+}
+trap 'annotate_failure "$LINENO" "$BASH_COMMAND" "$?"' ERR
 # Retain Android audio/camera diagnostics even when instrumentation fails.
 trap 'adb logcat -d -t 4000 > android-smoke-logcat.txt 2>&1 || true; adb shell dumpsys media.audio_flinger > android-smoke-audio-flinger.txt 2>&1 || true; adb shell dumpsys audio > android-smoke-audio.txt 2>&1 || true' EXIT
 adb emu avd hostmicon
@@ -16,16 +27,28 @@ adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 0
 runner=com.jard.inventory.test/com.jard.inventory.SmokeRunner
 run_phase() {
-  local phase="$1"
-  adb shell am instrument -w -r -e phase "$phase" -e media yes "$runner" | tee "android-smoke-$phase.txt" || return $?
-  grep -q 'JARD_SMOKE_PASS' "android-smoke-$phase.txt" || return $?
-  grep -q 'INSTRUMENTATION_CODE: -1' "android-smoke-$phase.txt"
+  local phase="$1" rc=0
+  adb shell am instrument -w -r -e phase "$phase" -e media yes "$runner" | tee "android-smoke-$phase.txt" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "::error title=android-smoke failed::phase $phase: instrumentation command exited $rc (see android-smoke-$phase.txt)"
+    return "$rc"
+  fi
+  if ! grep -q 'JARD_SMOKE_PASS' "android-smoke-$phase.txt"; then
+    echo "::error title=android-smoke failed::phase $phase: JARD_SMOKE_PASS not found in android-smoke-$phase.txt"
+    return 1
+  fi
+  if ! grep -q 'INSTRUMENTATION_CODE: -1' "android-smoke-$phase.txt"; then
+    echo "::error title=android-smoke failed::phase $phase: INSTRUMENTATION_CODE: -1 not found in android-smoke-$phase.txt"
+    return 1
+  fi
 }
-run_phase create
+# '|| exit $?' keeps the specific phase annotation above as the only one;
+# without it the ERR trap would add a second, less useful annotation.
+run_phase create || exit $?
 adb shell am force-stop com.jard.inventory
-run_phase verify
+run_phase verify || exit $?
 adb shell am force-stop com.jard.inventory
-run_phase files
+run_phase files || exit $?
 python3 scripts/check-android-exports.py --require-media
 field_file=$(adb shell find /sdcard/Download -maxdepth 1 -name "*.jardbackup*" | tr -d "\r" | head -n 1 | xargs basename)
 vault_file=$(adb shell find /sdcard/Download -maxdepth 1 -name "*.jardvault*" | tr -d "\r" | head -n 1 | xargs basename)
@@ -37,7 +60,7 @@ adb shell am instrument -w -r -e media yes -e phase restore -e fieldFile "$field
 grep -q "JARD_SMOKE_PASS restore" android-smoke-restore.txt
 grep -q "INSTRUMENTATION_CODE: -1" android-smoke-restore.txt
 adb shell am force-stop com.jard.inventory
-run_phase verify
+run_phase verify || exit $?
 adb shell am force-stop com.jard.inventory
 if run_phase pdf; then
   python3 scripts/check-android-pdf.py
