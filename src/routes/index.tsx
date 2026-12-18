@@ -1,4 +1,4 @@
-import {createFileRoute,Link} from '@tanstack/react-router';
+import {createFileRoute,Link,useRouter,type ErrorComponentProps} from '@tanstack/react-router';
 import {ScanLine,Scale,ClipboardList,Package,Upload,Building2,Plus,ArrowUpRight,LockKeyhole,FileText} from 'lucide-react';
 import {useLiveQuery} from 'dexie-react-hooks';
 import {fieldDb} from '@/lib/field/db';
@@ -18,7 +18,15 @@ export const Route=createFileRoute('/')({head:()=>({
   { property: 'og:url', content: 'https://new-thing-workshop.lovable.app/' },
   { name: 'twitter:card', content: 'summary' },
  ],
-}),component:Home});
+}),component:Home,errorComponent:HomeError});
+function HomeError({reset}:ErrorComponentProps){
+ const router=useRouter();
+ return <section role="alert" className="rounded-xl border p-5" dir="rtl">
+  <h1 className="font-semibold">تعذّر تحميل لوحة العمل</h1>
+  <p className="my-3 text-sm text-muted-foreground">لم نتمكن من عرض البيانات. حاول مرة أخرى.</p>
+  <button type="button" className="btn btn-primary" onClick={()=>{router.invalidate();reset();}}>إعادة المحاولة</button>
+ </section>;
+}
 function Home(){
  const {lang}=usePrefs();const l=(ar:string,en:string)=>lang==='ar'?ar:en;const {company,loading}=useCompany();
  const sessions=useLiveQuery(()=>company?fieldDb.sessions.where('companyId').equals(company.id).toArray():[],[company?.id])??[];
@@ -28,6 +36,7 @@ function Home(){
  const recent=[...sessions].sort((a,b)=>b.createdAt-a.createdAt).slice(0,5);
  const counts=useLiveQuery(()=>recent.length?fieldDb.counts.where('sessionId').anyOf(recent.map(s=>s.id)).toArray():[],[recent.map(s=>s.id).join('|')])??[];
  return <><PageHeader title={l('لوحة العمل','Workspace overview')} actions={company?<Link to="/sessions/new" className="btn btn-primary"><Plus className="size-4"/>{l('جرد جديد','New audit')}</Link>:null}/>
+ {loading&&<p role="status" className="mb-5 text-sm text-muted-foreground">{l('جارٍ تحميل لوحة العمل…','Loading workspace…')}</p>}
  {!company&&<p className="mb-5 text-sm text-muted-foreground">{l('إدارة الجرد الميداني والمطابقة المحاسبية','Field inventory and accounting reconciliation')}</p>}
  {!loading&&!company&&<section className="mb-5 rounded-xl border p-5"><Building2 className="mb-3 size-7"/><h2 className="font-semibold">{l('أضف شركة للبدء','Add a company to get started')}</h2><p className="my-3 text-sm text-muted-foreground">{l('أنشئ الشركة ومواقعها، ثم استورد الدليل التعريفي أو ابدأ جردًا فارغًا.','Create a company and locations, then import a catalog or start an empty audit.')}</p><Link to="/companies" className="btn btn-primary">{l('إضافة شركة','Add company')}</Link></section>}
  {company&&<div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">{[[l('جلسات مفتوحة','Open audits'),open.length],[l('بانتظار التسليم','Awaiting delivery'),awaiting.length],[l('سجلات الدليل','Catalog records'),catalog],[l('المواقع','Locations'),locations]].map(([k,v])=><div key={k} className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">{k}</p><p className="num mt-2 text-2xl font-semibold">{v}</p></div>)}</div>}
