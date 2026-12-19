@@ -149,7 +149,13 @@ function Companies() {
             </button>
           ))}
           {!companies?.length && (
-            <p className="p-4 text-sm text-muted-foreground">{t("noCompany")}</p>
+            <div className="p-6 text-center">
+              <p className="mb-3 text-sm text-muted-foreground">{t("noCompany")}</p>
+              <button type="button" className="btn btn-primary" onClick={() => setOpen(true)}>
+                <Plus className="size-4" />
+                {t("addCompany")}
+              </button>
+            </div>
           )}
         </div>
         {company && <Locations companyId={company.id} />}
