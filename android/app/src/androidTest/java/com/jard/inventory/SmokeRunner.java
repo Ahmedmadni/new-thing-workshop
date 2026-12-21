@@ -349,6 +349,19 @@ public final class SmokeRunner extends Instrumentation {
   }
   return null;
  }
+ private boolean hasVisiblePrintView(android.view.accessibility.AccessibilityNodeInfo root,String id){
+  if(root==null||root.getPackageName()==null||!root.getPackageName().toString().contains("printspooler"))return false;
+  for(android.view.accessibility.AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id))
+   if(node.isVisibleToUser())return true;
+  return false;
+ }
+ private void tracePrintSaveState(boolean saveEnabled,String fixture){
+  android.view.accessibility.AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+  android.util.Log.i("JARDPrintSmoke","before_save fixture="+fixture+" surface="+nativeSurface(root)
+   +" preview_list_visible="+hasVisiblePrintView(root,"preview_content")
+   +" page_label_visible="+hasVisiblePrintView(root,"page_number")
+   +" save_enabled="+saveEnabled);
+ }
  private void savePdf(String filename)throws Exception{
   long end=SystemClock.elapsedRealtime()+60000;
   android.view.accessibility.AccessibilityNodeInfo save=null;
@@ -377,6 +390,8 @@ public final class SmokeRunner extends Instrumentation {
   if(save==null)throw new AssertionError("Confirmed PDF destination and native Save control not ready for "+filename+": "+currentNativeSurface());
   // Use Android's accessible native button action, not a tap on a transient
   // preview/Retry control. The real DocumentsUI write remains mandatory.
+  String fixture=filename.endsWith("-Field.pdf")?"field":"accounting";
+  tracePrintSaveState(save.isEnabled(),fixture);
   if(!save.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
    throw new AssertionError("Native Save action failed for "+filename);
   // DocumentsUI versions differ in title resource ID and may display
@@ -399,6 +414,8 @@ public final class SmokeRunner extends Instrumentation {
    }
    SystemClock.sleep(300);
   }
+  android.util.Log.i("JARDPrintSmoke","after_save fixture="+fixture+" editor_ready="+named
+   +" surface="+nativeSurface(getUiAutomation().getRootInActiveWindow()));
   if(!named)throw new AssertionError("PDF filename editor not ready for "+filename+": "+currentNativeSurface());
   saveDocument();
  }

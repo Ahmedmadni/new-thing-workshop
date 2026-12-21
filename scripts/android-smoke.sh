@@ -16,7 +16,7 @@ trap 'annotate_failure "$LINENO" "$BASH_COMMAND" "$?"' ERR
 dump_smoke_evidence() {
   local print_trace=android-smoke-print-adapter.txt
   if [ -e "$print_trace" ]; then print_trace=android-smoke-print-adapter-retry.txt; fi
-  adb logcat -d -s JARDPrintTrace:I '*:S' > "$print_trace" 2>&1 || true
+  adb logcat -d -s JARDPrintTrace:I JARDPrintSmoke:I '*:S' > "$print_trace" 2>&1 || true
   adb logcat -d -t 4000 > android-smoke-logcat.txt 2>&1 || true
   adb shell dumpsys media.audio_flinger > android-smoke-audio-flinger.txt 2>&1 || true
   adb shell dumpsys audio > android-smoke-audio.txt 2>&1 || true

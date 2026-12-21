@@ -13,6 +13,7 @@ import android.util.Log;
 final class PrintAdapterTrace extends PrintDocumentAdapter {
  private static final String TAG = "JARDPrintTrace";
  private final PrintDocumentAdapter delegate;
+ private String layoutStage = "unknown";
 
  PrintAdapterTrace(PrintDocumentAdapter delegate) { this.delegate = delegate; }
 
@@ -28,14 +29,32 @@ final class PrintAdapterTrace extends PrintDocumentAdapter {
   }
  }
 
- @Override public void onStart() { invoke("start", delegate::onStart); }
+ @Override public void onStart() {
+  layoutStage = "unknown";
+  invoke("start", delegate::onStart);
+ }
  @Override public void onFinish() { invoke("finish", delegate::onFinish); }
  @Override public void onLayout(PrintAttributes oldAttributes, PrintAttributes newAttributes,
      CancellationSignal signal, LayoutResultCallback callback, Bundle extras) {
+  layoutStage = extras == null || !extras.containsKey(EXTRA_PRINT_PREVIEW)
+      ? "unknown" : (extras.getBoolean(EXTRA_PRINT_PREVIEW) ? "preview" : "final");
+  Log.i(TAG, "layout state=" + layoutStage + " cancelled=" + isCancelled(signal));
   invoke("layout", () -> delegate.onLayout(oldAttributes, newAttributes, signal, callback, extras));
  }
  @Override public void onWrite(PageRange[] pages, ParcelFileDescriptor destination,
      CancellationSignal signal, WriteResultCallback callback) {
+  Log.i(TAG, "write state=" + layoutStage + " range=" + rangeClass(pages)
+      + " cancelled=" + isCancelled(signal));
   invoke("write", () -> delegate.onWrite(pages, destination, signal, callback));
+  Log.i(TAG, "write returned state=" + layoutStage + " cancelled=" + isCancelled(signal));
+ }
+ private static boolean isCancelled(CancellationSignal signal) {
+  return signal != null && signal.isCanceled();
+ }
+
+ private static String rangeClass(PageRange[] pages) {
+  if (pages == null || pages.length == 0) return "empty";
+  if (pages.length == 1 && PageRange.ALL_PAGES.equals(pages[0])) return "all";
+  return "explicit";
  }
 }
