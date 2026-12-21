@@ -7,7 +7,7 @@ import { Button } from './ui/button';
 export function BlobPhoto({ blob, label }: { blob: Blob; label: string }) {
   const [url, setUrl] = useState('');
   useEffect(() => { const u = URL.createObjectURL(blob); setUrl(u); return () => URL.revokeObjectURL(u); }, [blob]);
-  return url ? <a href={url} target="_blank" rel="noreferrer"><img className="aspect-square w-full rounded border object-cover" src={url} alt={label} /></a> : null;
+  return url ? <a href={url} target="_blank" rel="noreferrer"><img className="aspect-square w-full rounded border object-cover" src={url} alt={label} loading="lazy" decoding="async" width={480} height={480} /></a> : null;
 }
 export function PhotoEvidence({ photos, onChange, previous, disabled, onBusy }: { photos: Blob[]; onChange: (p: Blob[]) => void; previous: StoredPhoto[]; disabled: boolean; onBusy: (v: boolean) => void }) {
   const { lang } = usePrefs(); const l = (ar: string, en: string) => lang === 'ar' ? ar : en;
