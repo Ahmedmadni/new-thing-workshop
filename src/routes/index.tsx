@@ -18,6 +18,7 @@ export const Route=createFileRoute('/')({head:()=>({
   { property: 'og:url', content: 'https://new-thing-workshop.lovable.app/' },
   { name: 'twitter:card', content: 'summary' },
  ],
+ links: [{ rel: 'canonical', href: 'https://new-thing-workshop.lovable.app/' }],
 }),component:Home,errorComponent:HomeError});
 function HomeError({reset}:ErrorComponentProps){
  const router=useRouter();
