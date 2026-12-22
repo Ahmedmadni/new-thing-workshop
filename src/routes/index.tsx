@@ -16,6 +16,7 @@ export const Route=createFileRoute('/')({head:()=>({
   { property: 'og:type', content: 'website' },
   { property: 'og:site_name', content: 'JARD | جرد' },
   { property: 'og:url', content: 'https://new-thing-workshop.lovable.app/' },
+  { property: 'og:locale', content: 'ar_SA' },
   { name: 'twitter:card', content: 'summary' },
  ],
  links: [{ rel: 'canonical', href: 'https://new-thing-workshop.lovable.app/' }],
