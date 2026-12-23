@@ -87,10 +87,31 @@ public final class SmokeRunner extends Instrumentation {
   if(!ok)throw new AssertionError("Native tap failed: "+description);
   SystemClock.sleep(450);
  }
+ private boolean visibleResource(android.view.accessibility.AccessibilityNodeInfo root,String id){
+  if(root==null||root.getPackageName()==null)return false;
+  for(android.view.accessibility.AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByViewId(root.getPackageName()+":id/"+id)){
+   if(node.isVisibleToUser()&&node.isEnabled())return true;
+  }
+  return false;
+ }
+ // A fixed set of surface codes, never the raw window text or a filename field.
+ private String nativeSurface(android.view.accessibility.AccessibilityNodeInfo root){
+  if(root==null||root.getPackageName()==null)return "NO_ACTIVE_WINDOW";
+  String pkg=root.getPackageName().toString();
+  if(pkg.equals("android")&&visibleResource(root,"aerr_wait")&&visibleResource(root,"aerr_close"))return "ANDROID_APP_NOT_RESPONDING";
+  if(pkg.equals("com.android.printspooler")){
+   if(visibleResource(root,"message")&&visibleResource(root,"action_button"))return "PRINT_SPOOLER_ERROR_ACTION";
+   return "PRINT_SPOOLER_WITHOUT_DOCUMENT_PICKER";
+  }
+  if(pkg.endsWith(".documentsui"))return findFilenameEditor(root)!=null?"DOCUMENT_PICKER_NAME_EDITOR":"DOCUMENT_PICKER_WITHOUT_NAME_EDITOR";
+  if(pkg.equals("com.jard.inventory"))return "APP_WINDOW";
+  return "OTHER_WINDOW";
+ }
+ private String currentNativeSurface(){return "JARD_NATIVE_SURFACE="+nativeSurface(getUiAutomation().getRootInActiveWindow());}
  private android.view.accessibility.AccessibilityNodeInfo awaitNative(String id,String label)throws Exception{
   long end=SystemClock.elapsedRealtime()+30000;
   while(SystemClock.elapsedRealtime()<end){android.view.accessibility.AccessibilityNodeInfo n=nativeNode(id,true);if(n==null)n=nativeNode(label,false);if(n!=null&&n.isEnabled())return n;SystemClock.sleep(250);}
-  throw new AssertionError("Native document picker control missing: "+label+" — "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  throw new AssertionError("Native document picker control missing: "+label+" — "+currentNativeSurface());
  }
  private void saveDocument()throws Exception{
   awaitNative("action_menu_save","Save");
@@ -353,7 +374,7 @@ public final class SmokeRunner extends Instrumentation {
    }
    SystemClock.sleep(400);
   }
-  if(save==null)throw new AssertionError("Confirmed PDF destination and native Save control not ready for "+filename+": "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  if(save==null)throw new AssertionError("Confirmed PDF destination and native Save control not ready for "+filename+": "+currentNativeSurface());
   // Use Android's accessible native button action, not a tap on a transient
   // preview/Retry control. The real DocumentsUI write remains mandatory.
   if(!save.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
@@ -378,7 +399,7 @@ public final class SmokeRunner extends Instrumentation {
    }
    SystemClock.sleep(300);
   }
-  if(!named)throw new AssertionError("PDF filename editor not ready for "+filename+": "+windowSummary(getUiAutomation().getRootInActiveWindow(),0));
+  if(!named)throw new AssertionError("PDF filename editor not ready for "+filename+": "+currentNativeSurface());
   saveDocument();
  }
  private void pdfAcceptance(WebView w)throws Exception{
