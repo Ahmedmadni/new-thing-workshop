@@ -135,8 +135,8 @@ public final class SmokeRunner extends Instrumentation {
  private void openDocument(WebView w,String selector,String filename)throws Exception{
   if(filename.isEmpty())throw new AssertionError("Missing exported filename");
   String q=org.json.JSONObject.quote(selector);
-  // Use a genuine touch gesture on the input or its visible label.
-  Object point=js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return null;const target=el.classList.contains('sr-only')?(el.closest('label')||el):el;target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});const r=target.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const hit=document.elementFromPoint(x,y);return [x,y,devicePixelRatio,!!hit&&target.contains(hit)]})()");
+  // Use a genuine touch gesture directly on the accessible file input.
+  Object point=js(w,"(()=>{const el=document.querySelector("+q+");if(!el)return null;const target=el;target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});const r=target.getBoundingClientRect();const x=r.left+r.width/2,y=r.top+r.height/2;const hit=document.elementFromPoint(x,y);return [x,y,devicePixelRatio,hit===target]})()");
   if(!(point instanceof org.json.JSONArray))throw new AssertionError("Missing restore input");
   org.json.JSONArray coords=(org.json.JSONArray)point;
   if(!coords.getBoolean(3))throw new AssertionError("Restore input is covered or outside the WebView viewport: "+coords);
@@ -183,6 +183,7 @@ public final class SmokeRunner extends Instrumentation {
    chooserTouch(now,android.view.MotionEvent.ACTION_UP,x,y);
    // Wait for the actual picker opened by the original app callback.
    awaitNative("toolbar","Recent");
+   if(!"handled=true".equals(nativeTrace.get()))throw new AssertionError("Original app chooser did not handle the tap: "+nativeTrace.get());
   }catch(AssertionError failure){
    Object trace="unavailable";
    try{trace=js(w,"JSON.stringify(window.__jardChooserTrace)");}catch(Exception|AssertionError ignored){}
