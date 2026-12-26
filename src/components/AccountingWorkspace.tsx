@@ -407,7 +407,7 @@ export function AccountingWorkspace({
                   <div className="mt-2 grid grid-cols-3 gap-2">
                     {session.fields.flatMap(b => b.photos ?? []).filter(p => p.countId === selected.id).map(p => (
                       <a key={p.id} href={'data:' + p.mime + ';base64,' + p.data} download={p.id + (p.mime === 'image/jpeg' ? '.jpg' : p.mime === 'image/png' ? '.png' : '.webp')}>
-                        <img className="aspect-square w-full rounded border object-cover" alt={l("دليل مصور", "Photo evidence")} src={'data:' + p.mime + ';base64,' + p.data} />
+                        <img className="aspect-square w-full rounded border object-cover" alt={l("دليل مصور", "Photo evidence")} src={'data:' + p.mime + ';base64,' + p.data} loading="lazy" decoding="async" width={480} height={480} />
                       </a>
                     ))}
                   </div>
