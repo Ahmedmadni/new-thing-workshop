@@ -12,7 +12,16 @@ annotate_failure() {
 }
 trap 'annotate_failure "$LINENO" "$BASH_COMMAND" "$?"' ERR
 # Retain Android audio/camera diagnostics even when instrumentation fails.
-trap 'adb logcat -d -t 4000 > android-smoke-logcat.txt 2>&1 || true; adb shell dumpsys media.audio_flinger > android-smoke-audio-flinger.txt 2>&1 || true; adb shell dumpsys audio > android-smoke-audio.txt 2>&1 || true' EXIT
+# Keep this fixed-tag trace distinct from the general synthetic-run logcat.
+dump_smoke_evidence() {
+  local print_trace=android-smoke-print-adapter.txt
+  if [ -e "$print_trace" ]; then print_trace=android-smoke-print-adapter-retry.txt; fi
+  adb logcat -d -s JARDPrintTrace:I JARDPrintSmoke:I '*:S' > "$print_trace" 2>&1 || true
+  adb logcat -d -t 4000 > android-smoke-logcat.txt 2>&1 || true
+  adb shell dumpsys media.audio_flinger > android-smoke-audio-flinger.txt 2>&1 || true
+  adb shell dumpsys audio > android-smoke-audio.txt 2>&1 || true
+}
+trap dump_smoke_evidence EXIT
 adb emu avd hostmicon
 adb shell dumpsys sensor_privacy > android-smoke-sensor-privacy.txt
 adb install -r JARD-0.17.0-debug.apk
@@ -27,14 +36,15 @@ adb shell settings put system accelerometer_rotation 0
 adb shell settings put system user_rotation 0
 runner=com.jard.inventory.test/com.jard.inventory.SmokeRunner
 run_phase() {
-  local phase="$1" rc=0
+  local phase="$1" rc=0 native_state
   adb shell am instrument -w -r -e phase "$phase" -e media yes "$runner" | tee "android-smoke-$phase.txt" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "::error title=android-smoke failed::phase $phase: instrumentation command exited $rc (see android-smoke-$phase.txt)"
     return "$rc"
   fi
   if ! grep -q 'JARD_SMOKE_PASS' "android-smoke-$phase.txt"; then
-    echo "::error title=android-smoke failed::phase $phase: JARD_SMOKE_PASS not found in android-smoke-$phase.txt"
+    native_state=$(grep -oE 'JARD_NATIVE_SURFACE=[A-Z_]+' "android-smoke-$phase.txt" | head -n 1 || true)
+    echo "::error title=android-smoke failed::phase $phase: JARD_SMOKE_PASS not found in android-smoke-$phase.txt${native_state:+ ($native_state)}"
     return 1
   fi
   if ! grep -q 'INSTRUMENTATION_CODE: -1' "android-smoke-$phase.txt"; then
