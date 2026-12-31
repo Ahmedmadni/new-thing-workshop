@@ -16,6 +16,7 @@ export const meta = (title: string, description: string) => ({
     { property: "og:title", content: `${title} — JARD` },
     { property: "og:description", content: description },
     { property: "og:type", content: "website" },
+    { property: "og:site_name", content: "JARD | جرد" },
     { name: "twitter:card", content: "summary" },
   ],
 });
