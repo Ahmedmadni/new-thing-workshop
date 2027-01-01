@@ -47,8 +47,8 @@ const LOC_TYPE_LABELS: Record<(typeof LOC_TYPES)[number], [string, string]> = {
 };
 
 function Companies() {
-  const { t, set } = usePrefs();
-  const { companies, company } = useCompany();
+  const { t, set, lang } = usePrefs();
+  const { companies, company, loading } = useCompany();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({
     nameAr: "",
@@ -148,7 +148,8 @@ function Companies() {
               {company?.id === c.id && <Check className="size-4" />}
             </button>
           ))}
-          {!companies?.length && (
+          {loading && <p role="status" className="p-6 text-center text-sm text-muted-foreground">{lang === "ar" ? "جارٍ تحميل الشركات…" : "Loading companies…"}</p>}
+          {!loading && !companies?.length && (
             <div className="p-6 text-center">
               <p className="mb-3 text-sm text-muted-foreground">{t("noCompany")}</p>
               <button type="button" className="btn btn-primary" onClick={() => setOpen(true)}>
